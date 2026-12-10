@@ -100,7 +100,7 @@ namespace Expander{
             }
         }
 
-        /////////////////////////////////////////////////////////// 模式匹配 ///
+        //模式匹配
         bool matches(const Datum& pattern,const Datum& form,Bindings& bindings,const std::set<std::string>& variables,const std::set<std::string>& literals);
 
         //按元素逐个匹配列表
@@ -265,7 +265,7 @@ namespace Expander{
             return (variables);
         }
 
-        /////////////////////////////////////////////////////////// 模板展开 ///
+        //模板展开
         //这些名字在模板里必须原样保留，否则展开出来的结果就不再是核心语法或派生形式
         bool is_keyword(const std::string& name){
             static const std::set<std::string> keywords={
@@ -398,7 +398,7 @@ namespace Expander{
             return (templ);
         }
 
-        /////////////////////////////////////////////////////////// 展开上下文 ///
+        //展开上下文
         //一次顶层展开要用到的三样东西
         //单独拎出来是为了让下面的函数不用互相认识对方的类
         struct Context{

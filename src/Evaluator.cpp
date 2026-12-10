@@ -13,7 +13,7 @@
 
 namespace Evaluator{
     namespace{
-        /////////////////////////////////////////////////////////////// 数值 ///
+        //数值运算
         //项目只有整数和精确有理数，统一用分子/分母表示
         //分母永远为正，负号放在分子上，比较和运算就不用再分情况
         struct Fraction{
@@ -105,7 +105,7 @@ namespace Evaluator{
             return (0);
         }
 
-        /////////////////////////////////////////////////////////////// 检查 ///
+        //参数检查
         //参数个数必须正好是count
         void expect(const std::vector<Datum>& arguments,size_t count,const char* who){
             if(arguments.size()!=count){
@@ -120,7 +120,7 @@ namespace Evaluator{
             }
         }
 
-        /////////////////////////////////////////////////////////////// 调用 ///
+        //过程调用
         //真正调用一个过程，返回EvalResult
         //非过程值在这里就拦住；返回TailCall由上层蹦床继续处理
         EvalResult invoke(const Datum& procedure,const std::vector<Datum>& arguments,Env& environment){
