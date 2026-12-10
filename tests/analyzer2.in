@@ -1,0 +1,9 @@
+ANALYZER
+(define x 1)
+(lambda (x) (define y x))
+(set! x 2)
+(define (f a . b) (list a b))
+(define (g a a) a)
+(lambda (a . a) a)
+(lambda (a . 5) a)
+(define . x)

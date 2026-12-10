@@ -24,12 +24,16 @@ namespace Frame {
     };
 
     struct Env : std::enable_shared_from_this<Env> {
-        // TODO Evaluation: design the runtime environment's storage.
+        // Runtime frame: one slot per name that CompileEnv reserved, plus the
+        // enclosing frame. Slot indices are assigned by CompileEnv::add.
+        std::shared_ptr<Env> parent;
+        std::vector<Datum_Utility::Datum> values;
 
         explicit Env(std::shared_ptr<Env> = {});
         Datum_Utility::Datum get(int depth, int index) const;
         void set(int depth, int index, Datum_Utility::Datum);
         void add(Datum_Utility::Datum);
+        [[nodiscard]] std::size_t size() const { return values.size(); }
     };
 }
 

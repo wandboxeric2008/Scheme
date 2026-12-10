@@ -1,5 +1,72 @@
+#检查cmake版本，<4.2则终止项目配置
 cmake_minimum_required(VERSION 4.2)
+
+#创建名为Scheme_Pro的cmake项目，指定项目中使用的编程语言为c++
 project(Scheme_Pro LANGUAGES CXX)
 
-# TODO Subtask 0: configure C++23, libraries, include paths and the executable.
-message(FATAL_ERROR "Subtask 0: complete CMakeLists.txt before building")
+#默认使用 Release 构建；未指定时 CMake 会退化为 -O0，解释器会慢一个数量级
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+#将c++的语言标准设置为c++23
+set(CMAKE_CXX_STANDARD 23)
+
+#要求编译器必须满足刚刚指定的c++语言标准，不能退化
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+#关闭编译器的语言拓展，使用标准c++模式
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+#创建名为UTILITY的库
+#基础工具库，为解释器提供基础数据结构、异常、环境相关功能
+add_library(UTILITY
+    src/Exception.cpp
+    src/Frame.cpp
+    src/Datum.cpp
+)
+
+#创建名为SCHEME_LIB的库
+#核心库，负责解释器的读取、分析、求值、语法展开
+add_library(SCHEME_LIB
+    src/Reader.cpp
+    src/Analyzer.cpp
+    src/Evaluator.cpp
+    src/Expander.cpp
+)
+
+#创建名为SCHEME_INT的可执行目录
+#可执行程序，解释器的程序入口
+add_executable(SCHEME_INT
+    src/main.cpp
+)
+
+#设置头文件搜索路径
+#格式：<库名> PUBLIC/PRIVATE/INTERFACE <路径>
+#含义：PUBLIC:本库及其依赖者均能直接访问本路径
+#      PRIVATE:仅本库能直接访问本路径
+#      INTERFACE:仅本库的依赖者能直接访问本路径
+target_include_directories(UTILITY PUBLIC include)
+target_include_directories(SCHEME_LIB PUBLIC include)
+target_include_directories(SCHEME_INT PRIVATE include)
+
+#设置库依赖关系
+#格式：<库名1> PUBLIC/PRIVATE <库名2>
+#含义：PUBLIC:库1依赖库2，库1的依赖者继承对库2的依赖关系
+#      PRIVATE:仅库1依赖库2
+#      INTERFACE:仅库1的依赖者依赖库2
+target_link_libraries(SCHEME_LIB PUBLIC UTILITY)
+target_link_libraries(SCHEME_INT PRIVATE SCHEME_LIB)
+
+#OJ 驱动：输入首行为模式，输出在标准输出上。
+#可执行文件名必须是 code，并直接生成在仓库根目录，供评测脚本调用。
+add_executable(code
+    src/oj_main.cpp
+)
+target_include_directories(code PRIVATE include)
+target_link_libraries(code PRIVATE SCHEME_LIB)
+set_target_properties(code PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}")
+#同时在构建目录留一份，便于直接 ./build/code 调试
+add_custom_command(TARGET code POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:code>" "${CMAKE_BINARY_DIR}/code"
+)

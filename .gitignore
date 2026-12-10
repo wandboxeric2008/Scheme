@@ -1,5 +1,7 @@
 /build/
+/build-*/
 /OJ/
+/code
 
 /*.md
 !/README.md

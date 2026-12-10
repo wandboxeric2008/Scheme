@@ -1,0 +1,25 @@
+42
+(quote (a b))
+#t
+#f
+-17
+23
+3/4
+10
+15
+42
+42
+#\a
+"hello"
+()
+(a b c)
+(a (b c))
+(a . b)
+(a b . c)
+(a b c)
+(a b . c)
+alpha
+set!
+list?
+...
+(a b)

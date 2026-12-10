@@ -1,0 +1,28 @@
+READER
+42
+'(a b)
+#t
+#f
+-17
++23
+3/4
+#b1010
+#o17
+#d42
+#x2a
+#\a
+"hello"
+()
+(a b c)
+(a (b c))
+(a . b)
+(a b . c)
+(a . (b c))
+(a . (b . c))
+alpha
+set!
+list?
+...
+; a comment line
+   (a ; inline comment
+    b)

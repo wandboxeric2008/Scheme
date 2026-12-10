@@ -1,25 +1,21 @@
-//
-// Created by Albus on 2026/11/29.
-//
-
 #ifndef SCHEME_PRO_DATUM_H
 #define SCHEME_PRO_DATUM_H
-#include <iostream>
-#include <memory>
-#include <string>
-#include <vector>
-namespace Datum_Utility
-{
-    enum class Datum_Type
-    {
-        D_Boolean,
-        D_Integer,
-        D_Rational,
-        D_Character,
-        D_String,
-        D_Symbol,
-        D_Pair,
-        D_NIL,
+
+#include<iostream>
+#include<memory>
+#include<string>
+#include<vector>
+
+namespace Datum_Utility{
+    enum class Datum_Type{
+        D_Boolean,//bool
+        D_Integer,//int
+        D_Rational,//有理数
+        D_Character,//字符
+        D_String,//string
+        D_Symbol,//符号
+        D_Pair,//pair
+        D_NIL,//空表
         // D_vector,
         D_Primitive,
         D_Closure,

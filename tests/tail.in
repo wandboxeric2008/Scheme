@@ -1,0 +1,13 @@
+INTEGRATION
+(define-syntax my-if (syntax-rules () ((my-if c t e) (if c t e))))
+(define (loop n acc) (if (= n 0) acc (loop (- n 1) (+ acc 1))))
+(loop 1000000 0)
+(define count 0)
+(define (bump n) (if (= n 0) 'done (begin (set! count (+ count 1)) (bump (- n 1)))))
+(bump 1000000)
+count
+(letrec ((even-loop (lambda (n) (if (= n 0) 'even (odd-loop (- n 1)))))
+         (odd-loop (lambda (n) (if (= n 0) 'odd (even-loop (- n 1))))))
+  (even-loop 1000001))
+(define (macro-loop n) (my-if (= n 0) 'done (macro-loop (- n 1))))
+(macro-loop 200000)

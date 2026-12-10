@@ -1,0 +1,7 @@
+READER
+"one\n two"
+"tab\there"
+"back\\slash"
+"quote: \""
+#\(
+#\space
