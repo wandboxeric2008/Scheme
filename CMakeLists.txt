@@ -4,7 +4,8 @@ cmake_minimum_required(VERSION 4.2)
 #创建名为Scheme_Pro的cmake项目，指定项目中使用的编程语言为c++
 project(Scheme_Pro LANGUAGES CXX)
 
-#默认使用 Release 构建；未指定时 CMake 会退化为 -O0，解释器会慢一个数量级
+#默认用Release构建
+#不指定构建类型时CMake会退化成-O0，解释器会慢一个数量级（100万次尾调用要6秒，Release下0.4秒）
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
@@ -58,15 +59,16 @@ target_include_directories(SCHEME_INT PRIVATE include)
 target_link_libraries(SCHEME_LIB PUBLIC UTILITY)
 target_link_libraries(SCHEME_INT PRIVATE SCHEME_LIB)
 
-#OJ 驱动：输入首行为模式，输出在标准输出上。
-#可执行文件名必须是 code，并直接生成在仓库根目录，供评测脚本调用。
+#OJ驱动
+#输入首行选模式（READER/ANALYZER/EVALUATOR/INTEGRATION），后面是Scheme datum，结果直接写标准输出
+#可执行文件名必须是code，并生成在仓库根目录，评测脚本会在根目录下找它
 add_executable(code
     src/oj_main.cpp
 )
 target_include_directories(code PRIVATE include)
 target_link_libraries(code PRIVATE SCHEME_LIB)
 set_target_properties(code PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}")
-#同时在构建目录留一份，便于直接 ./build/code 调试
+#构建目录里再放一份，方便直接 ./build/code 调试
 add_custom_command(TARGET code POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:code>" "${CMAKE_BINARY_DIR}/code"
 )

@@ -10,9 +10,9 @@
 
 namespace Lexer{
     /**
-     * @brief The CharSets class provides utility functions for character classification.
-     * It defines various character sets used in the lexical analysis of the input source code to ensure
-     * the validity of identifiers, numbers, and other tokens according to the Scheme's syntax rules.
+     * @brief 字符集判断工具。
+     * 这里集中定义词法分析用到的字符分类函数，保证标识符、数字和其他token
+     * 的合法性判断符合Scheme的语法规则。
      */
     struct CharSets{
         public:
@@ -28,7 +28,7 @@ namespace Lexer{
             [[nodiscard]]static bool is_peculiar_identifier(char ch);
     };
     /**
-     * @brief  the following functions are used to validate symbols and numbers in the Scheme language.
+     * @brief 下面三个函数负责校验符号和数字，并把数字token解析成具体的值。
      */
     bool validSymbol(const std::string& symbol);
     std::optional< std::variant<int,std::pair<int,int>>> validNumber(const std::string& number);
@@ -38,12 +38,11 @@ namespace Reader{
     using namespace Datum_Utility;
 
     /**
-     * @brief The CharStream class provides a simple interface for reading characters from an input stream.
-     * It maintains the current line number and allows peeking and consuming characters from the stream.
-     * This class is used by the Reader to read characters and construct Datum objects from the input
-     * source code.
-     * @method peek() Returns the next character in the stream without consuming it.
-     * @method get() Consumes and returns the next character in the stream, updating the line number if a newline character is encountered.
+     * @brief 字符流，对istream做一层简单封装。
+     * 它记住了当前行号，并提供peek和get两个操作。
+     * Reader用它逐个字符地读源码，再拼成Datum。
+     * @method peek() 看一眼下一个字符，但不消费它。
+     * @method get() 消费并返回下一个字符，遇到换行时把行号加一。
      */
     class CharStream{
         public:
@@ -55,13 +54,12 @@ namespace Reader{
             int line_=1;
     };
 
-    /**
-     * @brief Skip whitespace and line comments. Returns false at end of input.
-     * read_datum() calls this itself; the top-level driver uses it to detect EOF
-     * without having to guess from an exception.
-     */
+    //跳过空白和行注释，返回false表示已经到输入结尾
+    //read_datum内部会自己调用它；顶层驱动用它的返回值判断该不该继续读，
+    //这样就不用靠捕获异常来区分"读完了"和"读错了"
     bool skip_space_and_comments(CharStream& stream);
 
+    //从字符流里读一个完整的datum，剩下的字符留给下一次调用
     Datum read_datum(CharStream& stream);
 
 }
