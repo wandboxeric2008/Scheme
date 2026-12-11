@@ -88,17 +88,14 @@ namespace Datum_Utility{
         //返回全场唯一真Nil的引用
         //static保证全场均可直接调用，const保证不修改
         static const Datum& nil_datum(){
-            /*
-            T x=[]{<函数体>};//lambda表达式，相当于临时定义了一个函数
-            T x=[]{<函数体>}();//()表示立即调用临时定义的函数，并用它的返回值将x初始化
-            */
+            //T x=[]{<函数体>};//lambda表达式，相当于临时定义了一个函数
+            //T x=[]{<函数体>}();//()表示立即调用临时定义的函数，并用它的返回值将x初始化
             static const Datum the_nil=[]{
                 static const NilDatum the_obj;//全场唯一真Nil，static保证其活到最后
-                /*
-                sharedptr(指针,删除器);//正常构造智慧指针，且删除时调用删除器而非默认程序
-                [](DatumBase*){};//指向对象为static静态周期而非new，无需sharedptr通过delete释放，因此
-                                 //删除器什么都不干
-                */
+                //sharedptr(指针,删除器);//正常构造智慧指针，且删除时调用删除器而非默认程序
+                //[](DatumBase*){};//指向对象为static静态周期而非new，无需sharedptr通过delete释放，因
+                //                 //此删除器什么都不干
+                //
                 return Datum(std::shared_ptr<DatumBase>(((DatumBase*)&the_obj),[](DatumBase*){}));
             }();
             return the_nil;
@@ -106,4 +103,4 @@ namespace Datum_Utility{
     };
 }
 
-#endif //SCHEME_PRO_DATUM_H
+#endif
