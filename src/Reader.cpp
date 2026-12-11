@@ -226,9 +226,9 @@ namespace Reader{
         //variant的第一个分支是int，第二个分支是pair(分子,分母)
         Datum from_number(const std::variant<int,std::pair<int,int>>& number){
             if(const auto* integer=std::get_if<int>(&number)){
-                return (Datum(new IntegerDatum(*integer)));
+                return (Datum(std::make_shared<IntegerDatum>(*integer)));
             }
-            return (Datum(new RationalNumberDatum(std::get<std::pair<int,int>>(number))));
+            return (Datum(std::make_shared<RationalNumberDatum>(std::get<std::pair<int,int>>(number))));
         }
 
         //读字符串，开头的双引号已经消费掉了
@@ -274,7 +274,7 @@ namespace Reader{
                 }
                 value.push_back(static_cast<char>(character));
             }
-            return (Datum(new StringDatum(value)));
+            return (Datum(std::make_shared<StringDatum>(value)));
         }
 
         //读字符字面量，# 已消费、\ 还在流里
@@ -291,7 +291,7 @@ namespace Reader{
             if(!is_token_delimiter(stream.peek())){
                 fail("character literal must hold exactly one character");
             }
-            return (Datum(new CharacterDatum(static_cast<char>(character))));
+            return (Datum(std::make_shared<CharacterDatum>(static_cast<char>(character))));
         }
 
         //读 # 开头的字面量，# 已消费
@@ -311,7 +311,7 @@ namespace Reader{
                 if(!is_token_delimiter(stream.peek())){
                     fail("boolean literal must be followed by a delimiter");
                 }
-                return (Datum(new BooleanDatum(ch=='t')));
+                return (Datum(std::make_shared<BooleanDatum>(ch=='t')));
             }
             if(ch=='b'||ch=='o'||ch=='d'||ch=='x'){
                 stream.get();
@@ -353,7 +353,7 @@ namespace Reader{
                         if(!is_token_delimiter(stream.peek())){
                             fail("invalid token starting with a dot");
                         }
-                        elements.push_back(Datum(new SymbolDatum("...")));
+                        elements.push_back(Datum(std::make_shared<SymbolDatum>("...")));
                         continue;
                     }
                     //不是省略号，那它必须是一个孤立的点：后面得跟分隔符，
@@ -396,7 +396,7 @@ namespace Reader{
                 return (from_number(*number));
             }
             if(Lexer::validSymbol(token)){
-                return (Datum(new SymbolDatum(token)));
+                return (Datum(std::make_shared<SymbolDatum>(token)));
             }
             fail("invalid token: "+token);
         }
@@ -407,7 +407,7 @@ namespace Reader{
             if(!skip_space_and_comments(stream)){
                 fail(std::string("unexpected end of input after ")+name);
             }
-            return (make_list({Datum(new SymbolDatum(name)),read_datum(stream)}));
+            return (make_list({Datum(std::make_shared<SymbolDatum>(name)),read_datum(stream)}));
         }
     }
 

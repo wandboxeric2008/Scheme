@@ -21,6 +21,20 @@ namespace Evaluator{
     using namespace Frame;
     using namespace AST;
 
+    //一次调用的实参视图
+    //它只指向调用者准备好的数组，不拥有这些Datum；
+    //这样传参时不用先复制一份vector，热路径上省掉一次分配
+    struct Arguments{
+        const Datum* data_=nullptr;
+        size_t count_=0;
+
+        [[nodiscard]]size_t size() const{return (count_);}
+        [[nodiscard]]bool empty() const{return (count_==0);}
+        const Datum& operator[](size_t index) const{return (data_[index]);}
+        const Datum* begin() const{return (data_);}
+        const Datum* end() const{return (data_+count_);}
+    };
+
     //一次尾调用：过程、实参、调用点所在的环境
     //求值遇到它不会真的调用，而是把这三个东西交回给蹦床重新分派，
     //尾递归因此不会增长C++调用栈
@@ -45,16 +59,16 @@ namespace Evaluator{
         public:
             explicit ProcedureDatum(Datum_Type);
             void write(std::ostream&) const override;
-            virtual EvalResult apply(const std::vector<Datum>&,Env&) const =0;
+            virtual EvalResult apply(const Arguments&,Env&) const =0;
     };
 
     //原语：包一个C++函数，参数个数和类型在函数自己里检查
     class PrimitiveProcedure:public ProcedureDatum{
         std::string name;
-        std::function<Datum(const std::vector<Datum>&)> function;
+        std::function<Datum(const Arguments&)> function;
         public:
-            PrimitiveProcedure(std::string,std::function<Datum(const std::vector<Datum>&)>);
-            EvalResult apply(const std::vector<Datum>&,Env&) const override;
+            PrimitiveProcedure(std::string,std::function<Datum(const Arguments&)>);
+            EvalResult apply(const Arguments&,Env&) const override;
     };
 
     //闭包：参数表、可选rest参数、函数体，以及定义时捕获的环境
@@ -65,14 +79,14 @@ namespace Evaluator{
         std::shared_ptr<Env> captured_environment;
         public:
             ClosureProcedure(std::vector<std::string>,std::optional<std::string>,std::vector<ASTNode>,std::shared_ptr<Env>);
-            EvalResult apply(const std::vector<Datum>&,Env&) const override;
+            EvalResult apply(const Arguments&,Env&) const override;
     };
 
     //求值入口：把尾调用在循环里消化掉，最后返回一个值
     Datum evaluate(const ASTNodeBase&,Env&,bool tail_position=false);
 
     //按过程值调用，供解释器内部使用
-    Datum apply(const Datum&,const std::vector<Datum>&,Env&);
+    Datum apply(const Datum&,const Arguments&,Env&);
 
     //建立全局环境：先登记原语名字，再放入对应的过程值
     std::shared_ptr<Env> make_global_environment(CompileEnv&);

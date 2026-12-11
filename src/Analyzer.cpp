@@ -154,7 +154,7 @@ namespace{
         LambdaNode(std::vector<std::string> parameters,std::optional<std::string> rest,std::vector<AST::ASTNode> body)
             :parameters_(std::move(parameters)),rest_(std::move(rest)),body_(std::move(body)){}
         EvalResult eval(Env& environment,bool) const override{
-            return (EvalResult(Datum(new ClosureProcedure(parameters_,rest_,body_,environment.shared_from_this()))));
+            return (EvalResult(Datum(std::make_shared<ClosureProcedure>(parameters_,rest_,body_,environment.shared_from_this()))));
         }
     };
 
@@ -170,13 +170,28 @@ namespace{
             :procedure_(std::move(procedure)),arguments_(std::move(arguments)){}
         EvalResult eval(Env& environment,bool tail_position) const override{
             const Datum procedure=evaluate(*procedure_.get(),environment,false);
-            std::vector<Datum> arguments;
-            arguments.reserve(arguments_.size());
-            for(const auto& argument:arguments_){
-                arguments.push_back(evaluate(*argument.get(),environment,false));
+            const size_t count=arguments_.size();
+            //实参少的时候直接用栈上的数组，避免每次调用都分配一个vector；
+            //超过4个才退回到vector
+            Datum inline_arguments[4];
+            std::vector<Datum> heap_arguments;
+            const Datum* data=inline_arguments;
+            if(count>4){
+                heap_arguments.resize(count);
+                data=heap_arguments.data();
             }
+            for(size_t i=0;i<count;++i){
+                if(count>4){
+                    heap_arguments[i]=evaluate(*arguments_[i].get(),environment,false);
+                }
+                else{
+                    inline_arguments[i]=evaluate(*arguments_[i].get(),environment,false);
+                }
+            }
+            const Arguments arguments{data,count};
             if(tail_position){
-                return (EvalResult::tail_call(procedure,std::move(arguments),environment.shared_from_this()));
+                //尾调用要把实参交给上层，这里得复制一份自己持有
+                return (EvalResult::tail_call(procedure,std::vector<Datum>(arguments.begin(),arguments.end()),environment.shared_from_this()));
             }
             return (EvalResult(Evaluator::apply(procedure,arguments,environment)));
         }

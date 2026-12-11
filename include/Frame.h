@@ -26,17 +26,23 @@ namespace Frame{
         void add_alias(const std::string&,const std::string&);
     };
 
-    //运行时环境：一帧就是一个vector，再用一个指针指向外层环境
+    //运行时环境：一帧存若干槽位，再用一个指针指向外层环境
     //闭包捕获的就是这个shared_ptr，所以过程返回以后，它定义时的环境还活着
+    //绝大多数调用帧只有两三个参数，前inline_capacity个槽位直接放在对象里，
+    //多出来的才另外分配vector，这样普通调用就少一次堆分配
     struct Env:std::enable_shared_from_this<Env>{
+        static const size_t inline_capacity=4;
+
         std::shared_ptr<Env> parent_;
-        std::vector<Datum_Utility::Datum> values_;
+        Datum_Utility::Datum inline_values_[inline_capacity];
+        std::vector<Datum_Utility::Datum> extra_values_;
+        size_t size_=0;
 
         explicit Env(std::shared_ptr<Env> ={});
         Datum_Utility::Datum get(int depth,int index) const;
         void set(int depth,int index,Datum_Utility::Datum);
         void add(Datum_Utility::Datum);
-        [[nodiscard]]std::size_t size() const{return (values_.size());}
+        [[nodiscard]]std::size_t size() const{return (size_);}
     };
 }
 

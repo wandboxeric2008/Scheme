@@ -101,10 +101,13 @@ namespace Frame{
             environment=environment->parent_.get();
             --depth;
         }
-        if(index<0||(size_t)index>=environment->values_.size()){
+        if(index<0||(size_t)index>=environment->size_){
             throw SchemeException::Evaluator_Error("unbound variable: no such slot");
         }
-        return (environment->values_[(size_t)index]);
+        if((size_t)index<inline_capacity){
+            return (environment->inline_values_[index]);
+        }
+        return (environment->extra_values_[(size_t)index-inline_capacity]);
     }
 
     //按词法地址写入：路程和取值一样，只是最后是赋值
@@ -117,14 +120,25 @@ namespace Frame{
             environment=environment->parent_.get();
             --depth;
         }
-        if(index<0||(size_t)index>=environment->values_.size()){
+        if(index<0||(size_t)index>=environment->size_){
             throw SchemeException::Evaluator_Error("set!: no such binding");
         }
-        environment->values_[(size_t)index]=std::move(value);
+        if((size_t)index<inline_capacity){
+            environment->inline_values_[index]=std::move(value);
+        }
+        else{
+            environment->extra_values_[(size_t)index-inline_capacity]=std::move(value);
+        }
     }
 
     //在当前帧末尾追加一个绑定，位置必须和CompileEnv::add分配的一致
     void Env::add(Datum_Utility::Datum value){
-        values_.push_back(std::move(value));
+        if(size_<inline_capacity){
+            inline_values_[size_]=std::move(value);
+        }
+        else{
+            extra_values_.push_back(std::move(value));
+        }
+        ++size_;
     }
 }

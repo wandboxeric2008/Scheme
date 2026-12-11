@@ -55,10 +55,10 @@ namespace Evaluator{
         //把Datum转成分子/分母，不是数字就报类型错误
         Fraction to_fraction(const Datum& value,const char* who){
             if(value.getType()==Datum_Type::D_Integer){
-                return {std::static_pointer_cast<IntegerDatum>(value.base)->value,1};
+                return {as<IntegerDatum>(value)->value,1};
             }
             if(value.getType()==Datum_Type::D_Rational){
-                const std::pair<int,int> fraction=std::static_pointer_cast<RationalNumberDatum>(value.base)->value;
+                const std::pair<int,int> fraction=as<RationalNumberDatum>(value)->value;
                 return (normalize(fraction.first,fraction.second,who));
             }
             throw SchemeException::Unexpected_Type(std::string(who)+": expected a number");
@@ -69,18 +69,41 @@ namespace Evaluator{
             if(value.denominator==1){
                 return (make_integer((int)value.numerator));
             }
-            return (Datum(new RationalNumberDatum(std::make_pair((int)value.numerator,(int)value.denominator))));
+            return (Datum(std::make_shared<RationalNumberDatum>(std::make_pair((int)value.numerator,(int)value.denominator))));
         }
 
+        //纯整数的结果：只要检查范围，不用约分
+        //整数运算是最常见的情况，跳过gcd能省掉128位的除法
+        Fraction whole(long long value,const char* who){
+            if(value<INT32_MIN||value>INT32_MAX){
+                throw SchemeException::Evaluator_Error(std::string(who)+": numeric result is out of range");
+            }
+            Fraction result;
+            result.numerator=value;
+            result.denominator=1;
+            return (result);
+        }
+
+        //下面四个运算都先看两边是不是整数
+        //是整数就直接算，只有出现有理数时才走约分那条路
         Fraction add(const Fraction& a,const Fraction& b){
+            if(a.denominator==1&&b.denominator==1){
+                return (whole(a.numerator+b.numerator,"+"));
+            }
             return (normalize((__int128)a.numerator*b.denominator+(__int128)b.numerator*a.denominator,(__int128)a.denominator*b.denominator,"+"));
         }
 
         Fraction subtract(const Fraction& a,const Fraction& b){
+            if(a.denominator==1&&b.denominator==1){
+                return (whole(a.numerator-b.numerator,"-"));
+            }
             return (normalize((__int128)a.numerator*b.denominator-(__int128)b.numerator*a.denominator,(__int128)a.denominator*b.denominator,"-"));
         }
 
         Fraction multiply(const Fraction& a,const Fraction& b){
+            if(a.denominator==1&&b.denominator==1){
+                return (whole(a.numerator*b.numerator,"*"));
+            }
             return (normalize((__int128)a.numerator*b.numerator,(__int128)a.denominator*b.denominator,"*"));
         }
 
@@ -88,12 +111,25 @@ namespace Evaluator{
             if(b.numerator==0){
                 throw SchemeException::Evaluator_Error("/: division by zero");
             }
+            //整数除法能整除时结果还是整数，也不用约分
+            if(a.denominator==1&&b.denominator==1&&a.numerator%b.numerator==0){
+                return (whole(a.numerator/b.numerator,"/"));
+            }
             return (normalize((__int128)a.numerator*b.denominator,(__int128)a.denominator*b.numerator,"/"));
         }
 
         //比较两个数，返回-1/0/1
-        //交叉相乘用__int128，a/b 和 c/d 比大小就变成 ad 和 cb 比大小
+        //都是整数时直接比，否则交叉相乘，a/b 和 c/d 比大小就变成 ad 和 cb 比大小
         int compare(const Fraction& a,const Fraction& b){
+            if(a.denominator==1&&b.denominator==1){
+                if(a.numerator<b.numerator){
+                    return (-1);
+                }
+                if(a.numerator>b.numerator){
+                    return (1);
+                }
+                return (0);
+            }
             const __int128 left=(__int128)a.numerator*b.denominator;
             const __int128 right=(__int128)b.numerator*a.denominator;
             if(left<right){
@@ -107,14 +143,14 @@ namespace Evaluator{
 
         //参数检查
         //参数个数必须正好是count
-        void expect(const std::vector<Datum>& arguments,size_t count,const char* who){
+        void expect(const Arguments& arguments,size_t count,const char* who){
             if(arguments.size()!=count){
                 throw SchemeException::Evaluator_Error(std::string(who)+": expected "+std::to_string(count)+" argument(s), got "+std::to_string(arguments.size()));
             }
         }
 
         //参数个数至少是count
-        void expect_at_least(const std::vector<Datum>& arguments,size_t count,const char* who){
+        void expect_at_least(const Arguments& arguments,size_t count,const char* who){
             if(arguments.size()<count){
                 throw SchemeException::Evaluator_Error(std::string(who)+": expected at least "+std::to_string(count)+" argument(s), got "+std::to_string(arguments.size()));
             }
@@ -123,12 +159,14 @@ namespace Evaluator{
         //过程调用
         //真正调用一个过程，返回EvalResult
         //非过程值在这里就拦住；返回TailCall由上层蹦床继续处理
-        EvalResult invoke(const Datum& procedure,const std::vector<Datum>& arguments,Env& environment){
+        EvalResult invoke(const Datum& procedure,const Arguments& arguments,Env& environment){
             const Datum_Type type=procedure.getType();
             if(type!=Datum_Type::D_Primitive&&type!=Datum_Type::D_Closure){
                 throw SchemeException::Unexpected_Type("attempt to call a value that is not a procedure");
             }
-            const std::shared_ptr<ProcedureDatum> callable=std::static_pointer_cast<ProcedureDatum>(procedure.base);
+            //这里不复制shared_ptr：调用期间procedure一定活着，
+            //直接取原始指针可以少一次引用计数的加减
+            const ProcedureDatum* callable=static_cast<const ProcedureDatum*>(procedure.base.get());
             return (callable->apply(arguments,environment));
         }
     }
@@ -147,11 +185,11 @@ namespace Evaluator{
         output<<"#<procedure>";
     }
 
-    PrimitiveProcedure::PrimitiveProcedure(std::string name,std::function<Datum(const std::vector<Datum>&)> function)
+    PrimitiveProcedure::PrimitiveProcedure(std::string name,std::function<Datum(const Arguments&)> function)
         :ProcedureDatum(Datum_Type::D_Primitive),name(std::move(name)),function(std::move(function)){}
 
     //原语本身不再产生尾调用，参数检查都写在各自的lambda里
-    EvalResult PrimitiveProcedure::apply(const std::vector<Datum>& arguments,Env&) const{
+    EvalResult PrimitiveProcedure::apply(const Arguments& arguments,Env&) const{
         return (EvalResult(function(arguments)));
     }
 
@@ -162,7 +200,7 @@ namespace Evaluator{
     //参数个数不对先拦住；然后新建一帧，父环境就是闭包捕获的那个环境，
     //固定参数按顺序占槽位，剩下的参数打成列表给rest参数；
     //函数体最后一项放在尾位置，它如果产生TailCall就原样往上交
-    EvalResult ClosureProcedure::apply(const std::vector<Datum>& arguments,Env&) const{
+    EvalResult ClosureProcedure::apply(const Arguments& arguments,Env&) const{
         if(body.empty()){
             throw SchemeException::Evaluator_Error("procedure has an empty body");
         }
@@ -171,7 +209,6 @@ namespace Evaluator{
         }
 
         std::shared_ptr<Env> frame=std::make_shared<Env>(captured_environment);
-        frame->values_.reserve(parameters.size()+(rest_parameter?1:0));
         for(size_t i=0;i<parameters.size();++i){
             frame->add(arguments[i]);
         }
@@ -192,32 +229,32 @@ namespace Evaluator{
     Datum evaluate(const ASTNodeBase& node,Env& environment,bool tail_position){
         EvalResult result=node.eval(environment,tail_position);
         while(auto* call=std::get_if<TailCall>(&result.result)){
-            result=invoke(call->procedure,call->arguments,*call->environment);
+            result=invoke(call->procedure,Arguments{call->arguments.data(),call->arguments.size()},*call->environment);
         }
-        return (std::get<Datum>(result.result));
+        return (std::move(std::get<Datum>(result.result)));
     }
 
     //外部调用过程，比如解释器自己要用的时候
     //和evaluate一样，TailCall也在循环里消化掉
-    Datum apply(const Datum& procedure,const std::vector<Datum>& arguments,Env& environment){
+    Datum apply(const Datum& procedure,const Arguments& arguments,Env& environment){
         EvalResult result=invoke(procedure,arguments,environment);
         while(auto* call=std::get_if<TailCall>(&result.result)){
-            result=invoke(call->procedure,call->arguments,*call->environment);
+            result=invoke(call->procedure,Arguments{call->arguments.data(),call->arguments.size()},*call->environment);
         }
-        return (std::get<Datum>(result.result));
+        return (std::move(std::get<Datum>(result.result)));
     }
 
     //建全局环境：先往编译期环境登记名字，再往运行时环境压入对应的原语
     //两边的添加顺序必须完全一样，槽位号才对得上
     std::shared_ptr<Env> make_global_environment(CompileEnv& compile_environment){
         std::shared_ptr<Env> environment=std::make_shared<Env>();
-        const auto install=[&](const std::string& name,std::function<Datum(const std::vector<Datum>&)> function){
+        const auto install=[&](const std::string& name,std::function<Datum(const Arguments&)> function){
             compile_environment.add(name);
-            environment->add(Datum(new PrimitiveProcedure(name,std::move(function))));
+            environment->add(Datum(std::make_shared<PrimitiveProcedure>(name,std::move(function))));
         };
 
         //加法：零个参数返回0，多个参数从左往右累加
-        install("+",[](const std::vector<Datum>& arguments)->Datum{
+        install("+",[](const Arguments& arguments)->Datum{
             Fraction total{0,1};
             for(const auto& argument:arguments){
                 total=add(total,to_fraction(argument,"+"));
@@ -226,7 +263,7 @@ namespace Evaluator{
         });
 
         //减法：一个参数取相反数，多个参数从左往右减
-        install("-",[](const std::vector<Datum>& arguments)->Datum{
+        install("-",[](const Arguments& arguments)->Datum{
             expect_at_least(arguments,1,"-");
             Fraction total=to_fraction(arguments[0],"-");
             if(arguments.size()==1){
@@ -239,7 +276,7 @@ namespace Evaluator{
         });
 
         //乘法：零个参数返回1
-        install("*",[](const std::vector<Datum>& arguments)->Datum{
+        install("*",[](const Arguments& arguments)->Datum{
             Fraction total{1,1};
             for(const auto& argument:arguments){
                 total=multiply(total,to_fraction(argument,"*"));
@@ -248,7 +285,7 @@ namespace Evaluator{
         });
 
         //除法：一个参数求倒数，多个参数从左往右除，除零由divide报错
-        install("/",[](const std::vector<Datum>& arguments)->Datum{
+        install("/",[](const Arguments& arguments)->Datum{
             expect_at_least(arguments,1,"/");
             Fraction total=to_fraction(arguments[0],"/");
             if(arguments.size()==1){
@@ -261,7 +298,7 @@ namespace Evaluator{
         });
 
         //相等：相邻两个逐个比，任意一对不等就是#f
-        install("=",[](const std::vector<Datum>& arguments)->Datum{
+        install("=",[](const Arguments& arguments)->Datum{
             expect_at_least(arguments,1,"=");
             for(size_t i=1;i<arguments.size();++i){
                 if(compare(to_fraction(arguments[i-1],"="),to_fraction(arguments[i],"="))!=0){
@@ -272,7 +309,7 @@ namespace Evaluator{
         });
 
         //小于
-        install("<",[](const std::vector<Datum>& arguments)->Datum{
+        install("<",[](const Arguments& arguments)->Datum{
             expect_at_least(arguments,1,"<");
             for(size_t i=1;i<arguments.size();++i){
                 if(compare(to_fraction(arguments[i-1],"<"),to_fraction(arguments[i],"<"))>=0){
@@ -283,7 +320,7 @@ namespace Evaluator{
         });
 
         //大于
-        install(">",[](const std::vector<Datum>& arguments)->Datum{
+        install(">",[](const Arguments& arguments)->Datum{
             expect_at_least(arguments,1,">");
             for(size_t i=1;i<arguments.size();++i){
                 if(compare(to_fraction(arguments[i-1],">"),to_fraction(arguments[i],">"))<=0){
@@ -294,7 +331,7 @@ namespace Evaluator{
         });
 
         //小于等于
-        install("<=",[](const std::vector<Datum>& arguments)->Datum{
+        install("<=",[](const Arguments& arguments)->Datum{
             expect_at_least(arguments,1,"<=");
             for(size_t i=1;i<arguments.size();++i){
                 if(compare(to_fraction(arguments[i-1],"<="),to_fraction(arguments[i],"<="))>0){
@@ -305,7 +342,7 @@ namespace Evaluator{
         });
 
         //大于等于
-        install(">=",[](const std::vector<Datum>& arguments)->Datum{
+        install(">=",[](const Arguments& arguments)->Datum{
             expect_at_least(arguments,1,">=");
             for(size_t i=1;i<arguments.size();++i){
                 if(compare(to_fraction(arguments[i-1],">="),to_fraction(arguments[i],">="))<0){
@@ -316,13 +353,13 @@ namespace Evaluator{
         });
 
         //cons：第二个参数不必是列表，所以(a . b)也能造出来
-        install("cons",[](const std::vector<Datum>& arguments)->Datum{
+        install("cons",[](const Arguments& arguments)->Datum{
             expect(arguments,2,"cons");
             return (make_pair(arguments[0],arguments[1]));
         });
 
         //car：参数必须是Pair，空表不行
-        install("car",[](const std::vector<Datum>& arguments)->Datum{
+        install("car",[](const Arguments& arguments)->Datum{
             expect(arguments,1,"car");
             if(!is_pair(arguments[0])){
                 throw SchemeException::Unexpected_Type("car: expected a pair");
@@ -331,7 +368,7 @@ namespace Evaluator{
         });
 
         //cdr：结果可以是任意值
-        install("cdr",[](const std::vector<Datum>& arguments)->Datum{
+        install("cdr",[](const Arguments& arguments)->Datum{
             expect(arguments,1,"cdr");
             if(!is_pair(arguments[0])){
                 throw SchemeException::Unexpected_Type("cdr: expected a pair");
@@ -340,24 +377,24 @@ namespace Evaluator{
         });
 
         //list：把参数按顺序拼成proper list
-        install("list",[](const std::vector<Datum>& arguments)->Datum{
-            return (make_list(arguments));
+        install("list",[](const Arguments& arguments)->Datum{
+            return (make_list(std::vector<Datum>(arguments.begin(),arguments.end())));
         });
 
         //pair?：判断是不是Pair
-        install("pair?",[](const std::vector<Datum>& arguments)->Datum{
+        install("pair?",[](const Arguments& arguments)->Datum{
             expect(arguments,1,"pair?");
             return (make_boolean(is_pair(arguments[0])));
         });
 
         //null?：判断是不是空表
-        install("null?",[](const std::vector<Datum>& arguments)->Datum{
+        install("null?",[](const Arguments& arguments)->Datum{
             expect(arguments,1,"null?");
             return (make_boolean(is_nil(arguments[0])));
         });
 
         //list?：一路沿cdr走，最后落在空表上才是proper list
-        install("list?",[](const std::vector<Datum>& arguments)->Datum{
+        install("list?",[](const Arguments& arguments)->Datum{
             expect(arguments,1,"list?");
             Datum current=arguments[0];
             while(is_pair(current)){
@@ -367,32 +404,32 @@ namespace Evaluator{
         });
 
         //not：只有#f为假，其他都是真
-        install("not",[](const std::vector<Datum>& arguments)->Datum{
+        install("not",[](const Arguments& arguments)->Datum{
             expect(arguments,1,"not");
             return (make_boolean(!is_true(arguments[0])));
         });
 
         //boolean?：判断是不是布尔值
-        install("boolean?",[](const std::vector<Datum>& arguments)->Datum{
+        install("boolean?",[](const Arguments& arguments)->Datum{
             expect(arguments,1,"boolean?");
             return (make_boolean(arguments[0].getType()==Datum_Type::D_Boolean));
         });
 
         //number?：整数和有理性都算数字
-        install("number?",[](const std::vector<Datum>& arguments)->Datum{
+        install("number?",[](const Arguments& arguments)->Datum{
             expect(arguments,1,"number?");
             return (make_boolean(is_number(arguments[0])));
         });
 
         //symbol?：字符串不是符号
-        install("symbol?",[](const std::vector<Datum>& arguments)->Datum{
+        install("symbol?",[](const Arguments& arguments)->Datum{
             expect(arguments,1,"symbol?");
             return (make_boolean(arguments[0].getType()==Datum_Type::D_Symbol));
         });
 
         //eq?：只做身份比较，三个例外是整数按值、布尔按值、符号按名字
         //有理数和字符按对象身份比，这是项目规定的行为
-        install("eq?",[](const std::vector<Datum>& arguments)->Datum{
+        install("eq?",[](const Arguments& arguments)->Datum{
             expect(arguments,2,"eq?");
             const Datum& a=arguments[0];
             const Datum& b=arguments[1];
@@ -400,12 +437,12 @@ namespace Evaluator{
                 return (make_boolean(true));
             }
             if(a.getType()==Datum_Type::D_Integer&&b.getType()==Datum_Type::D_Integer){
-                return (make_boolean(std::static_pointer_cast<IntegerDatum>(a.base)->value==
-                                     std::static_pointer_cast<IntegerDatum>(b.base)->value));
+                return (make_boolean(as<IntegerDatum>(a)->value==
+                                     as<IntegerDatum>(b)->value));
             }
             if(a.getType()==Datum_Type::D_Boolean&&b.getType()==Datum_Type::D_Boolean){
-                return (make_boolean(std::static_pointer_cast<BooleanDatum>(a.base)->value==
-                                     std::static_pointer_cast<BooleanDatum>(b.base)->value));
+                return (make_boolean(as<BooleanDatum>(a)->value==
+                                     as<BooleanDatum>(b)->value));
             }
             if(a.getType()==Datum_Type::D_Symbol&&b.getType()==Datum_Type::D_Symbol){
                 return (make_boolean(symbol_text(a)==symbol_text(b)));
@@ -414,20 +451,20 @@ namespace Evaluator{
         });
 
         //equal?：结构和内容都比较，递归到最里层
-        install("equal?",[](const std::vector<Datum>& arguments)->Datum{
+        install("equal?",[](const Arguments& arguments)->Datum{
             expect(arguments,2,"equal?");
             return (make_boolean(datum_equal(arguments[0],arguments[1])));
         });
 
         //write：按可读表示输出，不换行，返回Void
-        install("write",[](const std::vector<Datum>& arguments)->Datum{
+        install("write",[](const Arguments& arguments)->Datum{
             expect(arguments,1,"write");
             arguments[0].base->write(std::cout);
             return (make_void());
         });
 
         //newline：输出一个换行，返回Void
-        install("newline",[](const std::vector<Datum>& arguments)->Datum{
+        install("newline",[](const Arguments& arguments)->Datum{
             expect(arguments,0,"newline");
             std::cout<<'\n';
             return (make_void());

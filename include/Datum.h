@@ -33,6 +33,9 @@ namespace Datum_Utility{
     class Datum{
     public:
         std::shared_ptr<DatumBase> base;
+        //占位用的空构造，只给栈上的数组留位置
+        //这样构造出来的Datum是空的，使用前必须赋值，否则base是空指针
+        Datum()=default;
         Datum(DatumBase *);
         explicit Datum(std::shared_ptr<DatumBase>);
         Datum* operator->();

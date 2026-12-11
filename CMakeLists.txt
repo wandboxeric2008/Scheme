@@ -10,6 +10,15 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
+#开启链接时优化
+#evaluate、invoke、apply这些函数被各个AST节点频繁调用，
+#跨文件内联以后可以省掉函数调用的开销，也让编译器有机会把热路径排得更紧凑
+include(CheckIPOSupported)
+check_ipo_supported(RESULT SCHEME_IPO_SUPPORTED OUTPUT SCHEME_IPO_MESSAGE)
+if(SCHEME_IPO_SUPPORTED)
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+endif()
+
 #将c++的语言标准设置为c++23
 set(CMAKE_CXX_STANDARD 23)
 
