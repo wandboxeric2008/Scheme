@@ -1,7 +1,6 @@
 #include"Reader.h"
 #include"Exception.h"
 #include"DatumUtil.h"
-
 #include<cctype>
 #include<cstdint>
 #include<stdexcept>
@@ -9,7 +8,7 @@
 #include<vector>
 
 namespace Lexer{
-    //判断symbol是否为标识符
+    //判断symbol是否为Symbol
     bool validSymbol(const std::string& symbol){
         if(symbol=="+"||symbol=="-"||symbol=="..."){
             return true;
