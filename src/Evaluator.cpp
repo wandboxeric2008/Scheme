@@ -17,8 +17,8 @@ namespace Evaluator{
         //项目只有整数和精确有理数，统一用分子/分母表示
         //分母永远为正，负号放在分子上，比较和运算就不用再分情况
         struct Fraction{
-            long long numerator=0;
-            long long denominator=1;
+            long long numerator_=0;
+            long long denominator_=1;
         };
 
         //约分并检查范围
@@ -50,8 +50,8 @@ namespace Evaluator{
                 throw SchemeException::Evaluator_Error(std::string(who)+": numeric result is out of range");
             }
             Fraction result;
-            result.numerator=(long long)numerator;
-            result.denominator=(long long)denominator;
+            result.numerator_=(long long)numerator;
+            result.denominator_=(long long)denominator;
             return (result);
         }
 
@@ -74,10 +74,10 @@ namespace Evaluator{
         //这是项目规定的表示：结果能化简成整数就存成IntegerDatum，
         //所以 (/ 6 3) 打印2而不是2/1，(= (/ 6 3) 2) 也是#t
         Datum from_fraction(const Fraction& value){
-            if(value.denominator==1){
-                return (make_integer((int)value.numerator));
+            if(value.denominator_==1){
+                return (make_integer((int)value.numerator_));
             }
-            return (Datum(std::make_shared<RationalNumberDatum>(std::make_pair((int)value.numerator,(int)value.denominator))));
+            return (Datum(std::make_shared<RationalNumberDatum>(std::make_pair((int)value.numerator_,(int)value.denominator_))));
         }
 
         //纯整数的结果：只要检查范围，不用约分
@@ -87,8 +87,8 @@ namespace Evaluator{
                 throw SchemeException::Evaluator_Error(std::string(who)+": numeric result is out of range");
             }
             Fraction result;
-            result.numerator=value;
-            result.denominator=1;
+            result.numerator_=value;
+            result.denominator_=1;
             return (result);
         }
 
@@ -97,51 +97,51 @@ namespace Evaluator{
         //整数分支不需要__int128：两个int32相加或相乘，结果一定落在int64里，
         //用long long算完再查一次范围就够了；有理数分支才需要交叉相乘的宽中间量
         Fraction add(const Fraction& a,const Fraction& b){
-            if(a.denominator==1&&b.denominator==1){
-                return (whole(a.numerator+b.numerator,"+"));
+            if(a.denominator_==1&&b.denominator_==1){
+                return (whole(a.numerator_+b.numerator_,"+"));
             }
-            return (normalize((__int128)a.numerator*b.denominator+(__int128)b.numerator*a.denominator,(__int128)a.denominator*b.denominator,"+"));
+            return (normalize((__int128)a.numerator_*b.denominator_+(__int128)b.numerator_*a.denominator_,(__int128)a.denominator_*b.denominator_,"+"));
         }
 
         Fraction subtract(const Fraction& a,const Fraction& b){
-            if(a.denominator==1&&b.denominator==1){
-                return (whole(a.numerator-b.numerator,"-"));
+            if(a.denominator_==1&&b.denominator_==1){
+                return (whole(a.numerator_-b.numerator_,"-"));
             }
-            return (normalize((__int128)a.numerator*b.denominator-(__int128)b.numerator*a.denominator,(__int128)a.denominator*b.denominator,"-"));
+            return (normalize((__int128)a.numerator_*b.denominator_-(__int128)b.numerator_*a.denominator_,(__int128)a.denominator_*b.denominator_,"-"));
         }
 
         Fraction multiply(const Fraction& a,const Fraction& b){
-            if(a.denominator==1&&b.denominator==1){
-                return (whole(a.numerator*b.numerator,"*"));
+            if(a.denominator_==1&&b.denominator_==1){
+                return (whole(a.numerator_*b.numerator_,"*"));
             }
-            return (normalize((__int128)a.numerator*b.numerator,(__int128)a.denominator*b.denominator,"*"));
+            return (normalize((__int128)a.numerator_*b.numerator_,(__int128)a.denominator_*b.denominator_,"*"));
         }
 
         Fraction divide(const Fraction& a,const Fraction& b){
-            if(b.numerator==0){
+            if(b.numerator_==0){
                 throw SchemeException::Evaluator_Error("/: division by zero");
             }
             //整数除法能整除时结果还是整数，也不用约分
-            if(a.denominator==1&&b.denominator==1&&a.numerator%b.numerator==0){
-                return (whole(a.numerator/b.numerator,"/"));
+            if(a.denominator_==1&&b.denominator_==1&&a.numerator_%b.numerator_==0){
+                return (whole(a.numerator_/b.numerator_,"/"));
             }
-            return (normalize((__int128)a.numerator*b.denominator,(__int128)a.denominator*b.numerator,"/"));
+            return (normalize((__int128)a.numerator_*b.denominator_,(__int128)a.denominator_*b.numerator_,"/"));
         }
 
         //比较两个数，返回-1/0/1
         //都是整数时直接比，否则交叉相乘，a/b 和 c/d 比大小就变成 ad 和 cb 比大小
         int compare(const Fraction& a,const Fraction& b){
-            if(a.denominator==1&&b.denominator==1){
-                if(a.numerator<b.numerator){
+            if(a.denominator_==1&&b.denominator_==1){
+                if(a.numerator_<b.numerator_){
                     return (-1);
                 }
-                if(a.numerator>b.numerator){
+                if(a.numerator_>b.numerator_){
                     return (1);
                 }
                 return (0);
             }
-            const __int128 left=(__int128)a.numerator*b.denominator;
-            const __int128 right=(__int128)b.numerator*a.denominator;
+            const __int128 left=(__int128)a.numerator_*b.denominator_;
+            const __int128 right=(__int128)b.numerator_*a.denominator_;
             if(left<right){
                 return (-1);
             }
@@ -285,7 +285,7 @@ namespace Evaluator{
             expect_at_least(arguments,1,"-");
             Fraction total=to_fraction(arguments[0],"-");
             if(arguments.size()==1){
-                return (from_fraction(normalize(-total.numerator,total.denominator,"-")));
+                return (from_fraction(normalize(-total.numerator_,total.denominator_,"-")));
             }
             for(size_t i=1;i<arguments.size();++i){
                 total=subtract(total,to_fraction(arguments[i],"-"));
