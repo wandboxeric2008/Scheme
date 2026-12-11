@@ -23,9 +23,9 @@ namespace{
     //OJ和测试脚本都是直接喂输入，不能看到 "> "
     bool stdin_is_interactive(){
 #if defined(__unix__)||defined(__APPLE__)
-        return (::isatty(::fileno(stdin))!=0);
+        return ::isatty(::fileno(stdin))!=0;
 #else
-        return (false);
+        return false;
 #endif
     }
 

@@ -12,9 +12,9 @@
 namespace AST{
     ASTNode::ASTNode(ASTNodeBase* value):root(value){}
     ASTNode::ASTNode(std::shared_ptr<ASTNodeBase> value):root(std::move(value)){}
-    ASTNodeBase* ASTNode::operator->() const{return (root.get());}
-    ASTNodeBase& ASTNode::operator*() const{return (*root);}
-    ASTNodeBase* ASTNode::get() const{return (root.get());}
+    ASTNodeBase* ASTNode::operator->() const{return root.get();}
+    ASTNodeBase& ASTNode::operator*() const{return *root;}
+    ASTNodeBase* ASTNode::get() const{return root.get();}
 }
 
 namespace{
@@ -33,7 +33,7 @@ namespace{
         if(!list_to_vector(datum,items)){
             bad(std::string(form)+": expected a proper list");
         }
-        return (items);
+        return items;
     }
 
     //字面量：数字、字符串、字符、布尔、空表，以及quote后面的东西
@@ -42,7 +42,7 @@ namespace{
         Datum value_;
     public:
         explicit LiteralNode(Datum value):value_(std::move(value)){}
-        EvalResult eval(Env&,bool) const override{return (EvalResult(value_));}
+        EvalResult eval(Env&,bool) const override{return EvalResult(value_);}
     };
 
     //变量引用：只存词法地址，不存名字
@@ -58,7 +58,7 @@ namespace{
             :name_(std::move(name)),depth_(depth),index_(index){}
         EvalResult eval(Env& environment,bool) const override{
             try{
-                return (EvalResult(environment.get(depth_,index_)));
+                return EvalResult(environment.get(depth_,index_));
             }
             catch(const std::exception&){
                 throw SchemeException::Evaluator_Error("unbound variable: "+name_);
@@ -81,12 +81,12 @@ namespace{
         EvalResult eval(Env& environment,bool tail_position) const override{
             const Datum test=evaluate(*test_.get(),environment,false);
             if(is_true(test)){
-                return (consequent_->eval(environment,tail_position));
+                return consequent_->eval(environment,tail_position);
             }
             if(alternative_){
-                return ((*alternative_)->eval(environment,tail_position));
+                return (*alternative_)->eval(environment,tail_position);
             }
-            return (EvalResult(make_void()));
+            return EvalResult(make_void());
         }
     };
 
@@ -103,7 +103,7 @@ namespace{
             for(size_t i=0;i+1<body_.size();++i){
                 evaluate(*body_[i].get(),environment,false);
             }
-            return (body_.back()->eval(environment,tail_position));
+            return body_.back()->eval(environment,tail_position);
         }
     };
 
@@ -129,7 +129,7 @@ namespace{
             environment.add(make_void());
             const Datum value=evaluate(*value_.get(),environment,false);
             environment.set(0,index_,value);
-            return (EvalResult(make_void()));
+            return EvalResult(make_void());
         }
     };
 
@@ -153,7 +153,7 @@ namespace{
             catch(const std::exception&){
                 throw SchemeException::Evaluator_Error("set!: unbound variable "+name_);
             }
-            return (EvalResult(make_void()));
+            return EvalResult(make_void());
         }
     };
 
@@ -171,7 +171,7 @@ namespace{
         LambdaNode(std::vector<std::string> parameters,std::optional<std::string> rest,std::vector<AST::ASTNode> body)
             :parameters_(std::move(parameters)),rest_(std::move(rest)),body_(std::move(body)){}
         EvalResult eval(Env& environment,bool) const override{
-            return (EvalResult(Datum(std::make_shared<ClosureProcedure>(parameters_,rest_,body_,environment.shared_from_this()))));
+            return EvalResult(Datum(std::make_shared<ClosureProcedure>(parameters_,rest_,body_,environment.shared_from_this())));
         }
     };
 
@@ -210,9 +210,9 @@ namespace{
             const Arguments arguments{data,count};
             if(tail_position){
                 //尾调用要把实参交给上层，这里得复制一份自己持有
-                return (EvalResult::tail_call(procedure,std::vector<Datum>(arguments.begin(),arguments.end()),environment.shared_from_this()));
+                return EvalResult::tail_call(procedure,std::vector<Datum>(arguments.begin(),arguments.end()),environment.shared_from_this());
             }
-            return (EvalResult(Evaluator::apply(procedure,arguments,environment)));
+            return EvalResult(Evaluator::apply(procedure,arguments,environment));
         }
     };
 }
@@ -225,7 +225,7 @@ namespace Analyzer{
             while(root->parent){
                 root=root->parent;
             }
-            return (std::find(root->local_vars.begin(),root->local_vars.end(),name)!=root->local_vars.end());
+            return std::find(root->local_vars.begin(),root->local_vars.end(),name)!=root->local_vars.end();
         }
 
         //(define x  e) 和 (define (f x) body ...) 都走这里
@@ -276,7 +276,7 @@ namespace Analyzer{
             const std::pair<int,int> slot=environment.add(name);
             try{
                 AST::ASTNode value=analyze(value_datum,environment);
-                return (AST::ASTNode(new DefineNode(name,slot.second,std::move(value))));
+                return AST::ASTNode(new DefineNode(name,slot.second,std::move(value)));
             }
             catch(...){
                 environment.remove_last();
@@ -346,7 +346,7 @@ namespace Analyzer{
             for(size_t i=2;i<items.size();++i){
                 body.push_back(analyze(items[i],child));
             }
-            return (AST::ASTNode(new LambdaNode(std::move(parameters),std::move(rest),std::move(body))));
+            return AST::ASTNode(new LambdaNode(std::move(parameters),std::move(rest),std::move(body)));
         }
 
         //原子datum的分析：能当字面量的直接包起来，符号就解析成变量引用。
@@ -361,7 +361,7 @@ namespace Analyzer{
                 case Datum_Type::D_Character:
                 case Datum_Type::D_String:
                 case Datum_Type::D_NIL:{
-                    return (AST::ASTNode(new LiteralNode(datum)));
+                    return AST::ASTNode(new LiteralNode(datum));
                 }
                 case Datum_Type::D_Symbol:{
                     const std::string& name=symbol_text(datum);
@@ -369,7 +369,7 @@ namespace Analyzer{
                     if(address.first<0){
                         bad("unbound variable: "+name);
                     }
-                    return (AST::ASTNode(new VariableNode(name,address.first,address.second)));
+                    return AST::ASTNode(new VariableNode(name,address.first,address.second));
                 }
                 default:{
                     bad("this datum cannot be used as an expression");
@@ -386,7 +386,7 @@ namespace Analyzer{
     //这正是ANALYZER模式期望的行为
     AST::ASTNode analyze(const Datum_Utility::Datum& datum,Frame::CompileEnv& environment){
         if(datum.getType()!=Datum_Type::D_Pair){
-            return (analyze_atom(datum,environment));
+            return analyze_atom(datum,environment);
         }
 
         const Datum head=car_of(datum);
@@ -398,7 +398,7 @@ namespace Analyzer{
                 if(items.size()!=2){
                     bad("quote takes exactly one datum");
                 }
-                return (AST::ASTNode(new LiteralNode(items[1])));
+                return AST::ASTNode(new LiteralNode(items[1]));
             }
             if(keyword=="if"){
                 const std::vector<Datum> items=require_list(datum,"if");
@@ -411,7 +411,7 @@ namespace Analyzer{
                 if(items.size()==4){
                     alternative=analyze(items[3],environment);
                 }
-                return (AST::ASTNode(new IfNode(std::move(test),std::move(consequent),std::move(alternative))));
+                return AST::ASTNode(new IfNode(std::move(test),std::move(consequent),std::move(alternative)));
             }
             if(keyword=="begin"){
                 const std::vector<Datum> items=require_list(datum,"begin");
@@ -423,10 +423,10 @@ namespace Analyzer{
                 for(size_t i=1;i<items.size();++i){
                     body.push_back(analyze(items[i],environment));
                 }
-                return (AST::ASTNode(new BeginNode(std::move(body))));
+                return AST::ASTNode(new BeginNode(std::move(body)));
             }
             if(keyword=="define"){
-                return (analyze_define(require_list(datum,"define"),environment));
+                return analyze_define(require_list(datum,"define"),environment);
             }
             if(keyword=="set!"){
                 const std::vector<Datum> items=require_list(datum,"set!");
@@ -441,10 +441,10 @@ namespace Analyzer{
                 if(address.first<0){
                     bad("set!: unbound variable "+name);
                 }
-                return (AST::ASTNode(new SetNode(name,address.first,address.second,analyze(items[2],environment))));
+                return AST::ASTNode(new SetNode(name,address.first,address.second,analyze(items[2],environment)));
             }
             if(keyword=="lambda"){
-                return (analyze_lambda(require_list(datum,"lambda"),environment));
+                return analyze_lambda(require_list(datum,"lambda"),environment);
             }
         }
 
@@ -456,6 +456,6 @@ namespace Analyzer{
         for(size_t i=1;i<items.size();++i){
             arguments.push_back(analyze(items[i],environment));
         }
-        return (AST::ASTNode(new ApplyNode(std::move(procedure),std::move(arguments))));
+        return AST::ASTNode(new ApplyNode(std::move(procedure),std::move(arguments)));
     }
 }

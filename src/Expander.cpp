@@ -22,12 +22,12 @@ namespace Expander{
 
         //判断datum是不是指定名字的符号
         bool is_named(const Datum& datum,const std::string& name){
-            return (datum.getType()==Datum_Type::D_Symbol&&symbol_text(datum)==name);
+            return datum.getType()==Datum_Type::D_Symbol&&symbol_text(datum)==name;
         }
 
         //省略号在模式里是个特殊标记，不是普通符号
         bool is_ellipsis(const Datum& datum){
-            return (is_named(datum,"..."));
+            return is_named(datum,"...");
         }
 
         //一个模式变量的绑定
@@ -75,12 +75,12 @@ namespace Expander{
             }
             sequence.tail_=current;
             sequence.dotted_=(current.getType()!=Datum_Type::D_NIL);
-            return (sequence);
+            return sequence;
         }
 
         //按元素和尾部重新拼成列表
         Datum rebuild(const std::vector<Datum>& elements,const Datum& tail){
-            return (make_list_with_tail(elements,tail));
+            return make_list_with_tail(elements,tail);
         }
 
         //收集一段模式里出现的模式变量名，用来处理零次重复的情况。
@@ -125,9 +125,9 @@ namespace Expander{
                     rest=make_pair(form.elements_[i-1],rest);
                 }
                 if(pattern.dotted_){
-                    return (matches(pattern.tail_,rest,bindings,variables,literals));
+                    return matches(pattern.tail_,rest,bindings,variables,literals);
                 }
-                return (is_nil(rest));
+                return is_nil(rest);
             }
 
             const bool repeated=(index+1<pattern.elements_.size()&&is_ellipsis(pattern.elements_[index+1]));
@@ -135,12 +135,12 @@ namespace Expander{
             //普通元素：直接和当前输入匹配，然后两边各前进一格
             if(!repeated){
                 if(position>=form.elements_.size()){
-                    return (false);
+                    return false;
                 }
                 if(!matches(pattern.elements_[index],form.elements_[position],bindings,variables,literals)){
-                    return (false);
+                    return false;
                 }
-                return (matches_sequence(pattern,form,index+1,position+1,bindings,variables,literals));
+                return matches_sequence(pattern,form,index+1,position+1,bindings,variables,literals);
             }
 
             //带省略号的元素：重复次数从多到少试，第一个能走通的就接受
@@ -201,10 +201,10 @@ namespace Expander{
 
                 if(matches_sequence(pattern,form,index+2,position+count,base,variables,literals)){
                     bindings=std::move(base);
-                    return (true);
+                    return true;
                 }
             }
-            return (false);
+            return false;
         }
 
         //匹配一个模式
@@ -215,34 +215,34 @@ namespace Expander{
             if(pattern.getType()==Datum_Type::D_Symbol){
                 const std::string name=symbol_text(pattern);
                 if(name=="_"){
-                    return (true);
+                    return true;
                 }
                 if(literals.count(name)||!variables.count(name)){
-                    return (is_named(form,name));
+                    return is_named(form,name);
                 }
                 const auto found=bindings.find(name);
                 if(found!=bindings.end()){
                     if(found->second.sequence_){
-                        return (false);
+                        return false;
                     }
-                    return (datum_equal(found->second.value_,form));
+                    return datum_equal(found->second.value_,form);
                 }
                 Binding binding;
                 binding.value_=form;
                 bindings[name]=std::move(binding);
-                return (true);
+                return true;
             }
 
             if(pattern.getType()==Datum_Type::D_Pair||pattern.getType()==Datum_Type::D_NIL){
                 if(form.getType()!=Datum_Type::D_Pair&&form.getType()!=Datum_Type::D_NIL){
-                    return (false);
+                    return false;
                 }
                 const Sequence pattern_sequence=split_sequence(pattern);
                 const Sequence form_sequence=split_sequence(form);
-                return (matches_sequence(pattern_sequence,form_sequence,0,0,bindings,variables,literals));
+                return matches_sequence(pattern_sequence,form_sequence,0,0,bindings,variables,literals);
             }
 
-            return (datum_equal(pattern,form));
+            return datum_equal(pattern,form);
         }
 
         //扫一遍模式，把所有模式变量名收进来
@@ -272,7 +272,7 @@ namespace Expander{
                 }
             };
             walk(pattern);
-            return (variables);
+            return variables;
         }
 
         //模板展开
@@ -282,7 +282,7 @@ namespace Expander{
                 "quote","if","begin","define","set!","lambda","let","letrec",
                 "cond","and","or","else","=>","define-syntax","syntax-rules",
                 "unquote","unquote-splicing","quasiquote","..."};
-            return (keywords.count(name)!=0);
+            return keywords.count(name)!=0;
         }
 
         //数一下模板里的省略号要展开几次
@@ -331,7 +331,7 @@ namespace Expander{
                     bad("template ellipsis repeats at inconsistent lengths");
                 }
             }
-            return (counts[0]);
+            return counts[0];
         }
 
         //按绑定把模板实例化
@@ -367,25 +367,25 @@ namespace Expander{
                     if(current->sequence_){
                         bad("pattern variable "+name+" needs more ellipses in the template");
                     }
-                    return (current->value_);
+                    return current->value_;
                 }
                 if(is_keyword(name)){
-                    return (templ);
+                    return templ;
                 }
                 //宏自己或者别的宏的名字必须保留：展开出来的结果里还要再识别一次
                 if(name==self||defined_macros.count(name)){
-                    return (templ);
+                    return templ;
                 }
                 //其余标识符改成唯一名，并登记"内部名->原名"的映射
                 //这样它引用的全局过程仍然能解析到，而局部同名变量不会互相干扰
                 const auto renamed=renames.find(name);
                 if(renamed!=renames.end()){
-                    return (make_symbol(renamed->second));
+                    return make_symbol(renamed->second);
                 }
                 const std::string fresh=name+"#"+std::to_string(++counter);
                 renames[name]=fresh;
                 aliases.emplace_back(fresh,name);
-                return (make_symbol(fresh));
+                return make_symbol(fresh);
             }
 
             if(templ.getType()==Datum_Type::D_Pair){
@@ -408,10 +408,10 @@ namespace Expander{
                     }
                 }
                 Datum tail=sequence.dotted_?instantiate(sequence.tail_,bindings,variables,indices,renames,aliases,self,defined_macros,counter,depth+1):make_nil();
-                return (rebuild(result,tail));
+                return rebuild(result,tail);
             }
 
-            return (templ);
+            return templ;
         }
 
         //展开上下文
@@ -427,7 +427,7 @@ namespace Expander{
 
         //生成一个不会和用户变量重名的临时符号
         Datum fresh_name(Context& context,const std::string& hint){
-            return (make_symbol(hint+"#"+std::to_string(++context.counter_)));
+            return make_symbol(hint+"#"+std::to_string(++context.counter_));
         }
 
         //用第一条能匹配上的规则展开宏调用
@@ -442,7 +442,7 @@ namespace Expander{
                     continue;
                 }
                 std::map<std::string,std::string> renames;
-                return (instantiate(rule.templ_,bindings,variables,{},renames,context.aliases_,macro.name_,context.macros_,context.counter_,0));
+                return instantiate(rule.templ_,bindings,variables,{},renames,context.aliases_,macro.name_,context.macros_,context.counter_,0);
             }
             bad("no syntax rule matches "+macro.name_);
         }
@@ -486,7 +486,7 @@ namespace Expander{
                 call.push_back(initializer);
             }
             (void)context;
-            return (make_list(call));
+            return make_list(call);
         }
 
         //(letrec ((x e) ...) body ...) 展开成
@@ -540,7 +540,7 @@ namespace Expander{
                 let.push_back(expression);
             }
             (void)context;
-            return (make_list(let));
+            return make_list(let);
         }
 
         Datum make_cond_clause(Context& context,const std::vector<Datum>& clauses);
@@ -549,7 +549,7 @@ namespace Expander{
         Datum expand_cond(Context& context,const Datum& datum){
             const Sequence form=split_sequence(datum);
             std::vector<Datum> clauses(form.elements_.begin()+1,form.elements_.end());
-            return (make_cond_clause(context,clauses));
+            return make_cond_clause(context,clauses);
         }
 
         //cond的分支展开
@@ -559,7 +559,7 @@ namespace Expander{
         //所有分支都不匹配、又没有else时，展开成 (if #f #f)，求值得到Void
         Datum make_cond_clause(Context& context,const std::vector<Datum>& clauses){
             if(clauses.empty()){
-                return (make_list({make_symbol("if"),make_boolean(false),make_boolean(false)}));
+                return make_list({make_symbol("if"),make_boolean(false),make_boolean(false)});
             }
 
             const Sequence clause=split_sequence(clauses[0]);
@@ -588,24 +588,24 @@ namespace Expander{
                 for(size_t i=1;i<clause.elements_.size();++i){
                     body.push_back(clause.elements_[i]);
                 }
-                return (make_list(body));
+                return make_list(body);
             }
 
             //(cond (test)) 没有结果式，测试为真时返回测试值本身
             if(clause.elements_.size()==1){
                 const Datum temporary=fresh_name(context,"tmp");
-                return (make_list({make_symbol("let"),
+                return make_list({make_symbol("let"),
                                    make_list({make_list({temporary,test})}),
-                                   make_list({make_symbol("if"),temporary,temporary,rest})}));
+                                   make_list({make_symbol("if"),temporary,temporary,rest})});
             }
 
             //(cond (test => proc)) 把测试值交给proc，proc只在测试为真时才求值
             if(clause.elements_.size()==3&&is_named(clause.elements_[1],"=>")){
                 const Datum temporary=fresh_name(context,"tmp");
                 const Datum receiver=clause.elements_[2];
-                return (make_list({make_symbol("let"),
+                return make_list({make_symbol("let"),
                                    make_list({make_list({temporary,test})}),
-                                   make_list({make_symbol("if"),temporary,make_list({receiver,temporary}),rest})}));
+                                   make_list({make_symbol("if"),temporary,make_list({receiver,temporary}),rest})});
             }
 
             //普通分支：(if test (begin e ...) (cond 剩下的))
@@ -614,7 +614,7 @@ namespace Expander{
             for(size_t i=1;i<clause.elements_.size();++i){
                 body.push_back(clause.elements_[i]);
             }
-            return (make_list({make_symbol("if"),test,make_list(body),rest}));
+            return make_list({make_symbol("if"),test,make_list(body),rest});
         }
 
         //(and) 是#t，(and e) 就是e，多个参数展开成嵌套的if
@@ -623,17 +623,17 @@ namespace Expander{
             const Sequence form=split_sequence(datum);
             (void)context;
             if(form.elements_.size()==1){
-                return (make_boolean(true));
+                return make_boolean(true);
             }
             if(form.elements_.size()==2){
-                return (form.elements_[1]);
+                return form.elements_[1];
             }
             std::vector<Datum> rest;
             rest.push_back(make_symbol("and"));
             for(size_t i=2;i<form.elements_.size();++i){
                 rest.push_back(form.elements_[i]);
             }
-            return (make_list({make_symbol("if"),form.elements_[1],make_list(rest),make_boolean(false)}));
+            return make_list({make_symbol("if"),form.elements_[1],make_list(rest),make_boolean(false)});
         }
 
         //(or) 是#f，(or e) 就是e，多个参数要先求值一次再判断，
@@ -641,10 +641,10 @@ namespace Expander{
         Datum expand_or(Context& context,const Datum& datum){
             const Sequence form=split_sequence(datum);
             if(form.elements_.size()==1){
-                return (make_boolean(false));
+                return make_boolean(false);
             }
             if(form.elements_.size()==2){
-                return (form.elements_[1]);
+                return form.elements_[1];
             }
             std::vector<Datum> rest;
             rest.push_back(make_symbol("or"));
@@ -652,9 +652,9 @@ namespace Expander{
                 rest.push_back(form.elements_[i]);
             }
             const Datum temporary=fresh_name(context,"tmp");
-            return (make_list({make_symbol("let"),
+            return make_list({make_symbol("let"),
                                make_list({make_list({temporary,form.elements_[1]})}),
-                               make_list({make_symbol("if"),temporary,temporary,make_list(rest)})}));
+                               make_list({make_symbol("if"),temporary,temporary,make_list(rest)})});
         }
 
         //把一个datum展开到只剩核心语法
@@ -672,7 +672,7 @@ namespace Expander{
             }
 
             if(datum.getType()!=Datum_Type::D_Pair){
-                return (datum);
+                return datum;
             }
 
             const Datum head=car_of(datum);
@@ -681,26 +681,26 @@ namespace Expander{
 
                 const auto macro=context.macros_.find(name);
                 if(macro!=context.macros_.end()){
-                    return (expand_form(context,expand_macro(context,macro->second,datum),depth+1));
+                    return expand_form(context,expand_macro(context,macro->second,datum),depth+1);
                 }
 
                 if(name=="quote"){
-                    return (datum);
+                    return datum;
                 }
                 if(name=="let"){
-                    return (expand_form(context,expand_let(context,datum),depth+1));
+                    return expand_form(context,expand_let(context,datum),depth+1);
                 }
                 if(name=="letrec"){
-                    return (expand_form(context,expand_letrec(context,datum),depth+1));
+                    return expand_form(context,expand_letrec(context,datum),depth+1);
                 }
                 if(name=="cond"){
-                    return (expand_form(context,expand_cond(context,datum),depth+1));
+                    return expand_form(context,expand_cond(context,datum),depth+1);
                 }
                 if(name=="and"){
-                    return (expand_form(context,expand_and(context,datum),depth+1));
+                    return expand_form(context,expand_and(context,datum),depth+1);
                 }
                 if(name=="or"){
-                    return (expand_form(context,expand_or(context,datum),depth+1));
+                    return expand_form(context,expand_or(context,datum),depth+1);
                 }
                 if(name=="define-syntax"){
                     bad("define-syntax is only allowed at the top level");
@@ -719,7 +719,7 @@ namespace Expander{
                     for(size_t i=first_body;i<form.elements_.size();++i){
                         result.push_back(expand_form(context,form.elements_[i],depth+1));
                     }
-                    return (rebuild(result,form.dotted_?form.tail_:make_nil()));
+                    return rebuild(result,form.dotted_?form.tail_:make_nil());
                 }
             }
 
@@ -730,7 +730,7 @@ namespace Expander{
                 result.push_back(expand_form(context,element,depth+1));
             }
             const Datum tail=form.dotted_?expand_form(context,form.tail_,depth+1):make_nil();
-            return (rebuild(result,tail));
+            return rebuild(result,tail);
         }
 
         //解析(define-syntax name (syntax-rules (literal ...) (pattern template) ...))
@@ -776,7 +776,7 @@ namespace Expander{
                 }
                 macro.rules_.push_back(Rule{rule.elements_[0],rule.elements_[1]});
             }
-            return (macro);
+            return macro;
         }
     }
 
@@ -804,12 +804,12 @@ namespace Expander{
             }
             Macro macro=parse_macro(datum);
             impl_->macros_[macro.name_]=std::move(macro);
-            return (std::nullopt);
+            return std::nullopt;
         }
 
         impl_->definition_section_open_=false;
         Context context{impl_->macros_,impl_->aliases_,impl_->counter_};
-        return (expand_form(context,datum,0));
+        return expand_form(context,datum,0);
     }
 
     //把展开过程中攒下的别名登记进编译期环境

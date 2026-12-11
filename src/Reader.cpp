@@ -26,37 +26,37 @@ namespace Lexer{
 
     //判断ch是否为一个数字
     bool CharSets::is_digit(char ch){
-        return (ch>='0'&&ch<='9');
+        return ch>='0'&&ch<='9';
     }
 
     //判断ch是否为十六进制数的一位
     bool CharSets::is_hex_digit(char ch){
-        return (is_digit(ch)||(ch>='a'&&ch<='f')||(ch>='A'&&ch<='F'));
+        return is_digit(ch)||(ch>='a'&&ch<='f')||(ch>='A'&&ch<='F');
     }
 
     //判断ch是否符合普通标识符的首字符的规则
     bool CharSets::is_initial(char ch){
-        return ((ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||ch=='!'||ch=='$'||ch=='%'||ch=='&'||ch=='*'||ch=='/'||ch==':'||ch=='<'||ch=='='||ch=='>'||ch=='?'||ch=='^'||ch=='_'||ch=='~');
+        return (ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||ch=='!'||ch=='$'||ch=='%'||ch=='&'||ch=='*'||ch=='/'||ch==':'||ch=='<'||ch=='='||ch=='>'||ch=='?'||ch=='^'||ch=='_'||ch=='~';
     }
 
     //判断ch是否符合普通标识符的非首字符的规则
     bool CharSets::is_special_subsequent(char ch){
-        return (is_initial(ch)||(ch>='0'&&ch<='9')||ch=='+'||ch=='-'||ch=='.'||ch=='@');
+        return is_initial(ch)||(ch>='0'&&ch<='9')||ch=='+'||ch=='-'||ch=='.'||ch=='@';
     }
 
     //判断ch是否为单字符的特殊标识符
     bool CharSets::is_peculiar_identifier(char ch){
-        return (ch=='+'||ch=='-');
+        return ch=='+'||ch=='-';
     }
 
     //判断ch是否为token的分隔符
     bool CharSets::is_delimiter(char ch){
-        return (ch==' '||ch=='\n'||ch=='\t'||ch=='\r'||ch=='('||ch==')'||ch=='"'||ch==';');
+        return ch==' '||ch=='\n'||ch=='\t'||ch=='\r'||ch=='('||ch==')'||ch=='"'||ch==';';
     }
 
     //判断ch是否为radix进制的一位
     bool digit_check(size_t radix,char ch){
-        return ((radix==2&&(ch=='1'||ch=='0'))||(radix==8&&ch>='0'&&ch<='7')||(radix==10&&CharSets::is_digit(ch))||(radix==16&&CharSets::is_hex_digit(ch)));
+        return (radix==2&&(ch=='1'||ch=='0'))||(radix==8&&ch>='0'&&ch<='7')||(radix==10&&CharSets::is_digit(ch))||(radix==16&&CharSets::is_hex_digit(ch));
     }
 
     //将number转化为整数或有理数，非法则返回nullopt
@@ -202,10 +202,10 @@ namespace Reader{
         //EOF也算分隔符，否则最后一个token读不到结尾会一直等输入
         bool is_token_delimiter(int character){
             if(character==-1){
-                return (true);
+                return true;
             }
             const char ch=static_cast<char>(character);
-            return (Lexer::CharSets::is_delimiter(ch)||ch=='\''||ch=='`'||ch==',');
+            return Lexer::CharSets::is_delimiter(ch)||ch=='\''||ch=='`'||ch==',';
         }
 
         //统一的报错出口
@@ -220,16 +220,16 @@ namespace Reader{
             while(!is_token_delimiter(stream.peek())){
                 token.push_back(static_cast<char>(stream.get()));
             }
-            return (token);
+            return token;
         }
 
         //把validNumber的结果转成Datum
         //variant的第一个分支是int，第二个分支是pair(分子,分母)
         Datum from_number(const std::variant<int,std::pair<int,int>>& number){
             if(const auto* integer=std::get_if<int>(&number)){
-                return (Datum(std::make_shared<IntegerDatum>(*integer)));
+                return Datum(std::make_shared<IntegerDatum>(*integer));
             }
-            return (Datum(std::make_shared<RationalNumberDatum>(std::get<std::pair<int,int>>(number))));
+            return Datum(std::make_shared<RationalNumberDatum>(std::get<std::pair<int,int>>(number)));
         }
 
         //读字符串，开头的双引号已经消费掉了
@@ -277,7 +277,7 @@ namespace Reader{
                 }
                 value.push_back(static_cast<char>(character));
             }
-            return (Datum(std::make_shared<StringDatum>(value)));
+            return Datum(std::make_shared<StringDatum>(value));
         }
 
         //读字符字面量，# 已消费、\ 还在流里
@@ -296,7 +296,7 @@ namespace Reader{
             if(!is_token_delimiter(stream.peek())){
                 fail("character literal must hold exactly one character");
             }
-            return (Datum(std::make_shared<CharacterDatum>(static_cast<char>(character))));
+            return Datum(std::make_shared<CharacterDatum>(static_cast<char>(character)));
         }
 
         //读 # 开头的字面量，# 已消费
@@ -312,14 +312,14 @@ namespace Reader{
             }
             const char ch=static_cast<char>(next);
             if(ch=='\\'){
-                return (read_character(stream));
+                return read_character(stream);
             }
             if(ch=='t'||ch=='f'){
                 stream.get();
                 if(!is_token_delimiter(stream.peek())){
                     fail("boolean literal must be followed by a delimiter");
                 }
-                return (Datum(std::make_shared<BooleanDatum>(ch=='t')));
+                return Datum(std::make_shared<BooleanDatum>(ch=='t'));
             }
             if(ch=='b'||ch=='o'||ch=='d'||ch=='x'){
                 stream.get();
@@ -328,7 +328,7 @@ namespace Reader{
                 if(!number){
                     fail("invalid radix number literal: "+token);
                 }
-                return (from_number(*number));
+                return from_number(*number);
             }
             fail("unknown # syntax");
         }
@@ -350,7 +350,7 @@ namespace Reader{
                 const int next=stream.peek();
                 if(next==')'){
                     stream.get();
-                    return (make_list(elements));
+                    return make_list(elements);
                 }
                 if(next=='.'){
                     //点只在元素边界有意义，先看它是不是省略号
@@ -393,7 +393,7 @@ namespace Reader{
                         fail("only one datum may follow the dot of a dotted list");
                     }
                     stream.get();
-                    return (make_list_with_tail(elements,tail));
+                    return make_list_with_tail(elements,tail);
                 }
                 elements.push_back(read_datum(stream));
             }
@@ -408,10 +408,10 @@ namespace Reader{
             const std::string token=read_token(stream,static_cast<char>(first));
             const std::optional<std::variant<int,std::pair<int,int>>> number=Lexer::validNumber(token);
             if(number){
-                return (from_number(*number));
+                return from_number(*number);
             }
             if(Lexer::validSymbol(token)){
-                return (Datum(std::make_shared<SymbolDatum>(token)));
+                return Datum(std::make_shared<SymbolDatum>(token));
             }
             fail("invalid token: "+token);
         }
@@ -424,7 +424,7 @@ namespace Reader{
             if(!skip_space_and_comments(stream)){
                 fail(std::string("unexpected end of input after ")+name);
             }
-            return (make_list({Datum(std::make_shared<SymbolDatum>(name)),read_datum(stream)}));
+            return make_list({Datum(std::make_shared<SymbolDatum>(name)),read_datum(stream)});
         }
     }
 
@@ -436,7 +436,7 @@ namespace Reader{
         while(true){
             const int character=stream.peek();
             if(character==-1){
-                return (false);
+                return false;
             }
             if(std::isspace(static_cast<unsigned char>(character))){
                 stream.get();
@@ -453,7 +453,7 @@ namespace Reader{
                 }
                 continue;
             }
-            return (true);
+            return true;
         }
     }
 
@@ -469,33 +469,33 @@ namespace Reader{
         const int character=stream.get();
         switch(character){
             case '(':{
-                return (read_list(stream));
+                return read_list(stream);
             }
             case ')':{
                 fail("unexpected ')'");
             }
             case '\'':{
-                return (read_quote(stream,"quote"));
+                return read_quote(stream,"quote");
             }
             case '`':{
-                return (read_quote(stream,"quasiquote"));
+                return read_quote(stream,"quasiquote");
             }
             case ',':{
                 //逗号后面再看到@就是unquote-splicing，否则是unquote
                 if(stream.peek()=='@'){
                     stream.get();
-                    return (read_quote(stream,"unquote-splicing"));
+                    return read_quote(stream,"unquote-splicing");
                 }
-                return (read_quote(stream,"unquote"));
+                return read_quote(stream,"unquote");
             }
             case '"':{
-                return (read_string(stream));
+                return read_string(stream);
             }
             case '#':{
-                return (read_hash(stream));
+                return read_hash(stream);
             }
             default:{
-                return (read_atom(stream,character));
+                return read_atom(stream,character);
             }
         }
     }

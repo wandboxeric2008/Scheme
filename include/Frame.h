@@ -42,7 +42,7 @@ namespace Frame{
         Datum_Utility::Datum get(int depth,int index) const;
         void set(int depth,int index,Datum_Utility::Datum);
         void add(Datum_Utility::Datum);
-        [[nodiscard]]std::size_t size() const{return (size_);}
+        [[nodiscard]]std::size_t size() const{return size_;}
     };
 }
 

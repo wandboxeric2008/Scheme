@@ -14,7 +14,7 @@ namespace Frame{
                 environment=environment->parent;
                 ++depth;
             }
-            return (depth);
+            return depth;
         }
     }
 
@@ -78,7 +78,7 @@ namespace Frame{
 
     //判断是不是全局环境，只有全局环境才允许define
     bool CompileEnv::is_global() const{
-        return (parent==nullptr);
+        return parent==nullptr;
     }
 
     //登记一条定义处的别名，写在全局环境上
@@ -112,9 +112,9 @@ namespace Frame{
             throw SchemeException::Evaluator_Error("unbound variable: no such slot");
         }
         if((size_t)index<inline_capacity){
-            return (environment->inline_values_[index]);
+            return environment->inline_values_[index];
         }
-        return (environment->extra_values_[(size_t)index-inline_capacity]);
+        return environment->extra_values_[(size_t)index-inline_capacity];
     }
 
     //按词法地址写入：路程和取值一样，只是最后是赋值。

@@ -28,11 +28,11 @@ namespace Evaluator{
         const Datum* data_=nullptr;
         size_t count_=0;
 
-        [[nodiscard]]size_t size() const{return (count_);}
-        [[nodiscard]]bool empty() const{return (count_==0);}
-        const Datum& operator[](size_t index) const{return (data_[index]);}
-        const Datum* begin() const{return (data_);}
-        const Datum* end() const{return (data_+count_);}
+        [[nodiscard]]size_t size() const{return count_;}
+        [[nodiscard]]bool empty() const{return count_==0;}
+        const Datum& operator[](size_t index) const{return data_[index];}
+        const Datum* begin() const{return data_;}
+        const Datum* end() const{return data_+count_;}
     };
 
     //一次尾调用：过程、实参、调用点所在的环境

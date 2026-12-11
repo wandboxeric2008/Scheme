@@ -2,7 +2,6 @@
 #define SCHEME_PRO_DATUM_UTIL_H
 
 #include"Datum.h"
-
 #include<string>
 #include<utility>
 #include<vector>
@@ -16,7 +15,7 @@ namespace Datum_Utility{
     //比static_pointer_cast少一次引用计数的加减，热路径上差别很明显
     template<typename T>
     inline const T* as(const Datum& value){
-        return (static_cast<const T*>(value.base.get()));
+        return static_cast<const T*>(value.base.get());
     }
 
     //布尔值只有true和false两种，整个程序共用同一对对象
@@ -25,7 +24,7 @@ namespace Datum_Utility{
     inline Datum make_boolean(bool value){
         static const Datum the_true(std::make_shared<BooleanDatum>(true));
         static const Datum the_false(std::make_shared<BooleanDatum>(false));
-        return (value?the_true:the_false);
+        return value?the_true:the_false;
     }
 
     //常用的整数也缓存
@@ -40,27 +39,27 @@ namespace Datum_Utility{
             for(int current=lowest;current<=highest;++current){
                 values.push_back(Datum(std::make_shared<IntegerDatum>(current)));
             }
-            return (values);
+            return values;
         }();
         if(value>=lowest&&value<=highest){
-            return (cache[(size_t)(value-lowest)]);
+            return cache[(size_t)(value-lowest)];
         }
-        return (Datum(std::make_shared<IntegerDatum>(value)));
+        return Datum(std::make_shared<IntegerDatum>(value));
     }
 
     //构造字符
     inline Datum make_character(char value){
-        return (Datum(std::make_shared<CharacterDatum>(value)));
+        return Datum(std::make_shared<CharacterDatum>(value));
     }
 
     //构造字符串
     inline Datum make_string(std::string value){
-        return (Datum(std::make_shared<StringDatum>(std::move(value))));
+        return Datum(std::make_shared<StringDatum>(std::move(value)));
     }
 
     //构造符号
     inline Datum make_symbol(std::string value){
-        return (Datum(std::make_shared<SymbolDatum>(std::move(value))));
+        return Datum(std::make_shared<SymbolDatum>(std::move(value)));
     }
 
     //构造Void
@@ -68,49 +67,49 @@ namespace Datum_Utility{
     //define、set!、write 这类表达式求值后返回它，交互循环见它就什么都不打印
     inline Datum make_void(){
         static const Datum the_void(std::make_shared<VoidDatum>());
-        return (the_void);
+        return the_void;
     }
 
     //空表
     //NilDatum 是单例，整个程序共用同一个对象，eq? 和 equal? 都靠这一点
     inline Datum make_nil(){
-        return (NilAccessor::nil_datum());
+        return NilAccessor::nil_datum();
     }
 
     //构造一个Pair
     inline Datum make_pair(const Datum& first,const Datum& second){
-        return (Datum(std::make_shared<PairDatum>(std::make_pair(first,second))));
+        return Datum(std::make_shared<PairDatum>(std::make_pair(first,second)));
     }
 
     //判断是不是空表
     inline bool is_nil(const Datum& value){
-        return (value.getType()==Datum_Type::D_NIL);
+        return value.getType()==Datum_Type::D_NIL;
     }
 
     //判断是不是Pair
     inline bool is_pair(const Datum& value){
-        return (value.getType()==Datum_Type::D_Pair);
+        return value.getType()==Datum_Type::D_Pair;
     }
 
     //判断是不是符号
     inline bool is_symbol(const Datum& value){
-        return (value.getType()==Datum_Type::D_Symbol);
+        return value.getType()==Datum_Type::D_Symbol;
     }
 
     //取符号名
     //调用前必须确认它确实是符号，否则取到的指针是错的
     inline const std::string& symbol_text(const Datum& value){
-        return (as<SymbolDatum>(value)->value);
+        return as<SymbolDatum>(value)->value;
     }
 
     //取Pair的car
     inline Datum car_of(const Datum& value){
-        return (as<PairDatum>(value)->value.first);
+        return as<PairDatum>(value)->value.first;
     }
 
     //取Pair的cdr
     inline Datum cdr_of(const Datum& value){
-        return (as<PairDatum>(value)->value.second);
+        return as<PairDatum>(value)->value.second;
     }
 
     //用一组元素拼成proper list，尾部是空表
@@ -119,7 +118,7 @@ namespace Datum_Utility{
         for(auto it=items.rbegin();it!=items.rend();++it){
             result=make_pair(*it,result);
         }
-        return (result);
+        return result;
     }
 
     //用一组元素拼成列表，尾部由调用者指定
@@ -129,7 +128,7 @@ namespace Datum_Utility{
         for(auto it=items.rbegin();it!=items.rend();++it){
             result=make_pair(*it,result);
         }
-        return (result);
+        return result;
     }
 
     //把proper list拆成vector，成功返回true
@@ -140,20 +139,20 @@ namespace Datum_Utility{
             out.push_back(car_of(current));
             current=cdr_of(current);
         }
-        return (is_nil(current));
+        return is_nil(current);
     }
 
     //Scheme的真值判断：只有#f是假，0、空表、空字符串都是真
     inline bool is_true(const Datum& value){
         if(value.getType()!=Datum_Type::D_Boolean){
-            return (true);
+            return true;
         }
-        return (as<BooleanDatum>(value)->value);
+        return as<BooleanDatum>(value)->value;
     }
 
     //判断是不是数字（整数或有理数）
     inline bool is_number(const Datum& value){
-        return (value.getType()==Datum_Type::D_Integer||value.getType()==Datum_Type::D_Rational);
+        return value.getType()==Datum_Type::D_Integer||value.getType()==Datum_Type::D_Rational;
     }
 
     //把整数或有理数拆成分子/分母
@@ -162,7 +161,7 @@ namespace Datum_Utility{
         if(value.getType()==Datum_Type::D_Integer){
             numerator=as<IntegerDatum>(value)->value;
             denominator=1;
-            return (true);
+            return true;
         }
         if(value.getType()==Datum_Type::D_Rational){
             const std::pair<int,int> fraction=as<RationalNumberDatum>(value)->value;
@@ -172,53 +171,53 @@ namespace Datum_Utility{
                 numerator=-numerator;
                 denominator=-denominator;
             }
-            return (true);
+            return true;
         }
-        return (false);
+        return false;
     }
 
     //按数值比较两个数，2 和 2/1 算相等
     inline bool number_equal(const Datum& a,const Datum& b){
         long long an=0,ad=1,bn=0,bd=1;
         if(!number_to_fraction(a,an,ad)||!number_to_fraction(b,bn,bd)){
-            return (false);
+            return false;
         }
-        return (an*bd==bn*ad);
+        return an*bd==bn*ad;
     }
 
     //结构相等，equal? 和宏的模式匹配都用它
     //数字按值比、字符串按内容比、Pair递归比，过程只能按身份比
     inline bool datum_equal(const Datum& a,const Datum& b){
         if(a.base.get()==b.base.get()){
-            return (true);
+            return true;
         }
         if(is_number(a)&&is_number(b)){
-            return (number_equal(a,b));
+            return number_equal(a,b);
         }
         if(a.getType()!=b.getType()){
-            return (false);
+            return false;
         }
         switch(a.getType()){
             case Datum_Type::D_Boolean:{
-                return (as<BooleanDatum>(a)->value==as<BooleanDatum>(b)->value);
+                return as<BooleanDatum>(a)->value==as<BooleanDatum>(b)->value;
             }
             case Datum_Type::D_Character:{
-                return (as<CharacterDatum>(a)->value==as<CharacterDatum>(b)->value);
+                return as<CharacterDatum>(a)->value==as<CharacterDatum>(b)->value;
             }
             case Datum_Type::D_String:{
-                return (as<StringDatum>(a)->value==as<StringDatum>(b)->value);
+                return as<StringDatum>(a)->value==as<StringDatum>(b)->value;
             }
             case Datum_Type::D_Symbol:{
-                return (as<SymbolDatum>(a)->value==as<SymbolDatum>(b)->value);
+                return as<SymbolDatum>(a)->value==as<SymbolDatum>(b)->value;
             }
             case Datum_Type::D_Pair:{
-                return (datum_equal(car_of(a),car_of(b))&&datum_equal(cdr_of(a),cdr_of(b)));
+                return datum_equal(car_of(a),car_of(b))&&datum_equal(cdr_of(a),cdr_of(b));
             }
             case Datum_Type::D_NIL:{
-                return (true);
+                return true;
             }
             default:{
-                return (false);
+                return false;
             }
         }
     }
