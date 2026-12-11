@@ -32,7 +32,10 @@ namespace Expander{
 
         //一个模式变量的绑定
         //普通变量只用到value_；带省略号的变量用它下面每一项的绑定填items_，
-        //sequence_就是用来区分"一个值"和"一串值"的
+        //sequence_就是用来区分"一个值"和"一串值"的。
+        //例如 ((make-list item ...) (list item ...)) 匹配 (make-list 1 2 3) 时，
+        //item 是 sequence_=true、items_ 有三个元素；嵌套省略号时 items_ 里放的
+        //又是 sequence_ 为真的绑定，深度自然就对应省略号的层数
         struct Binding{
             Datum value_=make_nil();
             std::vector<Binding> items_;
@@ -80,7 +83,11 @@ namespace Expander{
             return (make_list_with_tail(elements,tail));
         }
 
-        //收集一段模式里出现的模式变量名，用来处理零次重复的情况
+        //收集一段模式里出现的模式变量名，用来处理零次重复的情况。
+        //为什么需要它：模式 (make-list item ...) 匹配 (make-list) 时一次都没重复，
+        //如果只从"每次迭代的绑定"里收集变量，item 就完全不会出现在绑定表里，
+        //模板里的 (list item ...) 再想数 item 有几项就会失败。
+        //所以零次重复时也要给这些变量建一个空的序列绑定
         void collect_names(const Datum& pattern,const std::set<std::string>& variables,std::set<std::string>& out){
             if(pattern.getType()==Datum_Type::D_Symbol){
                 const std::string name=symbol_text(pattern);
@@ -106,7 +113,10 @@ namespace Expander{
         //按元素逐个匹配列表
         //index是模式走到第几个元素，position是输入走到第几个元素；
         //遇到省略号要决定重复几次，这里用"先贪心、失败再回溯"的办法，
-        //因为后面的固定元素可能要求前面少重复几个
+        //因为后面的固定元素可能要求前面少重复几个。
+        //例如模式 (a b ... c) 匹配 (1 2 3 4)：先把 b 贪心吃到 4，发现 c 没东西可吃，
+        //再退回去让 b 少吃一个，直到 c 能对上为止。
+        //回溯用的是局部拷贝 base，失败就走下一轮，所以不会把脏绑定留给调用者
         bool matches_sequence(const Sequence& pattern,const Sequence& form,size_t index,size_t position,Bindings& bindings,const std::set<std::string>& variables,const std::set<std::string>& literals){
             //模式元素走完了，剩下的输入必须能被模式尾部吃下
             if(index==pattern.elements_.size()){
@@ -327,7 +337,13 @@ namespace Expander{
         //按绑定把模板实例化
         //indices记录当前处在第几层省略号里，模式变量按这个下标去绑定里取值；
         //模板里不是模式变量的标识符会被改成唯一内部名，这是卫生性的关键：
-        //调用处的同名局部变量就不会被宏内部的绑定捕获
+        //调用处的同名局部变量就不会被宏内部的绑定捕获。
+        //细分四种符号：
+        //  模式变量：按indices取，深度对不上直接报错（模板少写或多写了省略号）
+        //  核心/派生关键字：原样保留，否则展开结果就不是语法了
+        //  宏自己的名字或已定义的宏名：保留，展开结果里还要再识别一次（递归宏）
+        //  其余标识符：改名为 name#N，并登记"内部名->原名"，让它仍能解析到全局绑定
+        //renames保证同一次展开里同一个名字只改一次，所以模板里前后引用能对上
         Datum instantiate(const Datum& templ,const Bindings& bindings,const std::set<std::string>& variables,const std::vector<int>& indices,std::map<std::string,std::string>& renames,std::vector<std::pair<std::string,std::string>>& aliases,const std::string& self,const std::unordered_map<std::string,Macro>& defined_macros,long long& counter,int depth){
             if(depth>400){
                 bad("macro expansion is too deep");
@@ -476,6 +492,10 @@ namespace Expander{
         //(letrec ((x e) ...) body ...) 展开成
         //(let ((x #f) ...) (set! x e) ... body ...)
         //先建占位绑定，再逐个赋值，这样初始化式里的lambda可以互相引用
+        //（(letrec ((even? ...) (odd? ...)) ...) 里的odd?在分析even?时已经绑好了）。
+        //占位初值是#f，这是项目对R5RS的简化：规范里此时读未初始化变量应当报错，
+        //这里会安静地拿到#f，所以初始化式里只应该建lambda，不要立刻读别的名字。
+        //赋值顺序按输入顺序，body在最后按begin的语义依次求值
         Datum expand_letrec(Context& context,const Datum& datum){
             const Sequence form=split_sequence(datum);
             if(form.elements_.size()<3){
@@ -533,8 +553,10 @@ namespace Expander{
         }
 
         //cond的分支展开
-        //四种情况：没有分支、else分支、test-only分支、=>分支，其余是普通分支
-        //test-only和=>都要保证测试式只求值一次，所以用临时绑定把它接住
+        //四种情况：没有分支、else分支、test-only分支、=>分支，其余是普通分支。
+        //test-only和=>都要保证测试式只求值一次，所以用临时绑定把它接住；
+        //else必须是最后一条，而且至少有一个结果式，否则就是写法错误；
+        //所有分支都不匹配、又没有else时，展开成 (if #f #f)，求值得到Void
         Datum make_cond_clause(Context& context,const std::vector<Datum>& clauses){
             if(clauses.empty()){
                 return (make_list({make_symbol("if"),make_boolean(false),make_boolean(false)}));
@@ -637,7 +659,13 @@ namespace Expander{
 
         //把一个datum展开到只剩核心语法
         //头部是宏就先实例化再继续展开；是派生形式就先改写成核心形式再继续；
-        //都不是就原样递归处理每个子元素
+        //都不是就原样递归处理每个子元素。
+        //"继续展开"是递归调用自己：改写出来的结果里可能还有let/cond/宏，
+        //必须一路改到头部不再是派生形式为止，所以每次改写完都从头再来。
+        //两个例外：quote 原样返回（里面的东西是数据，不是代码）；
+        //lambda/define的前两项（参数表、定义目标）不展开，否则 (define (f x) ...)
+        //会被当成调用 f。
+        //depth是防御措施：宏如果互相递归展开，这里会报错而不是爆栈
         Datum expand_form(Context& context,const Datum& datum,int depth){
             if(depth>500){
                 bad("expression expands too deeply");

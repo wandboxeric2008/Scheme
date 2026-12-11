@@ -23,7 +23,10 @@ namespace Evaluator{
 
         //约分并检查范围
         //中间运算用__int128，避免两个int相乘就溢出；
-        //约分以后如果还超int范围，说明结果确实存不下，必须报错而不是让它悄悄回绕
+        //约分以后如果还超int范围，说明结果确实存不下，必须报错而不是让它悄悄回绕。
+        //检查放在约分之后是有原因的：中间值可能暂时超出int范围（比如 2000000000/2），
+        //约完可能正好落回范围内，太早报错会误伤合法输入。
+        //符号统一挂在分子上（分母永远为正），后面的比较就只需要交叉相乘，不用再分情况
         Fraction normalize(__int128 numerator,__int128 denominator,const char* who){
             if(denominator==0){
                 throw SchemeException::Evaluator_Error(std::string(who)+": division by zero");
@@ -52,7 +55,10 @@ namespace Evaluator{
             return (result);
         }
 
-        //把Datum转成分子/分母，不是数字就报类型错误
+        //把Datum转成分子/分母，不是数字就报类型错误。
+        //整数直接给分母1，不经过gcd；有理数要先约分，因为Reader读进来的 2/4
+        //还是原样存的，运算前统一成最简形式，后面就不用到处补约分。
+        //类型检查放在这里，各个原语就不用自己判断参数是不是数字了
         Fraction to_fraction(const Datum& value,const char* who){
             if(value.getType()==Datum_Type::D_Integer){
                 return {as<IntegerDatum>(value)->value,1};
@@ -64,7 +70,9 @@ namespace Evaluator{
             throw SchemeException::Unexpected_Type(std::string(who)+": expected a number");
         }
 
-        //把分子/分母转回Datum，分母为1时给整数
+        //把分子/分母转回Datum，分母为1时给整数。
+        //这是项目规定的表示：结果能化简成整数就存成IntegerDatum，
+        //所以 (/ 6 3) 打印2而不是2/1，(= (/ 6 3) 2) 也是#t
         Datum from_fraction(const Fraction& value){
             if(value.denominator==1){
                 return (make_integer((int)value.numerator));
@@ -85,7 +93,9 @@ namespace Evaluator{
         }
 
         //下面四个运算都先看两边是不是整数
-        //是整数就直接算，只有出现有理数时才走约分那条路
+        //是整数就直接算，只有出现有理数时才走约分那条路。
+        //整数分支不需要__int128：两个int32相加或相乘，结果一定落在int64里，
+        //用long long算完再查一次范围就够了；有理数分支才需要交叉相乘的宽中间量
         Fraction add(const Fraction& a,const Fraction& b){
             if(a.denominator==1&&b.denominator==1){
                 return (whole(a.numerator+b.numerator,"+"));
@@ -197,9 +207,11 @@ namespace Evaluator{
         :ProcedureDatum(Datum_Type::D_Closure),parameters(std::move(parameters)),rest_parameter(std::move(rest_parameter)),body(std::move(body)),captured_environment(std::move(captured_environment)){}
 
     //调用闭包
-    //参数个数不对先拦住；然后新建一帧，父环境就是闭包捕获的那个环境，
-    //固定参数按顺序占槽位，剩下的参数打成列表给rest参数；
-    //函数体最后一项放在尾位置，它如果产生TailCall就原样往上交
+    //参数个数不对先拦住：固定参数必须正好N个；带rest时至少N个，多出来的进rest。
+    //然后新建一帧，父环境就是闭包捕获的那个环境，固定参数按顺序占槽位，
+    //剩下的参数打成proper list给rest参数（没有多余的参数时rest是空表）。
+    //函数体最后一项放在尾位置，它如果产生TailCall就原样往上交，不在这里执行，
+    //这样尾递归转多少圈，C++栈深度都停在同一个位置
     EvalResult ClosureProcedure::apply(const Arguments& arguments,Env&) const{
         if(body.empty()){
             throw SchemeException::Evaluator_Error("procedure has an empty body");
@@ -225,7 +237,9 @@ namespace Evaluator{
 
     //求值入口
     //节点返回的可能是值，也可能是尾调用；是尾调用就换一组参数重新分派，
-    //用循环代替递归，所以尾递归调用多少次都不会把C++栈撑爆
+    //用循环代替递归，所以尾递归调用多少次都不会把C++栈撑爆。
+    //这里如果改成递归调用evaluate，尾调用又会变成真正的C++递归，优化就白做了。
+    //返回时用move把值从variant里搬出来，避免多一次引用计数
     Datum evaluate(const ASTNodeBase& node,Env& environment,bool tail_position){
         EvalResult result=node.eval(environment,tail_position);
         while(auto* call=std::get_if<TailCall>(&result.result)){
@@ -235,7 +249,9 @@ namespace Evaluator{
     }
 
     //外部调用过程，比如解释器自己要用的时候
-    //和evaluate一样，TailCall也在循环里消化掉
+    //和evaluate一样，TailCall也在循环里消化掉。
+    //两个函数是两条入口，蹦床规则必须完全一致：
+    //只要有一处把TailCall当普通值返回，尾调用就会漏到调用者手里，栈就不平了
     Datum apply(const Datum& procedure,const Arguments& arguments,Env& environment){
         EvalResult result=invoke(procedure,arguments,environment);
         while(auto* call=std::get_if<TailCall>(&result.result)){
@@ -244,8 +260,10 @@ namespace Evaluator{
         return (std::move(std::get<Datum>(result.result)));
     }
 
-    //建全局环境：先往编译期环境登记名字，再往运行时环境压入对应的原语
-    //两边的添加顺序必须完全一样，槽位号才对得上
+    //建全局环境：先往编译期环境登记名字，再往运行时环境压入对应的原语。
+    //两边的添加顺序必须完全一样，槽位号才对得上。
+    //这份名单（共24个原语）也要和oj_main.cpp里ANALYZER模式登记的名字一致，
+    //否则同一条表达式在两种模式下会解析到不同的槽位
     std::shared_ptr<Env> make_global_environment(CompileEnv& compile_environment){
         std::shared_ptr<Env> environment=std::make_shared<Env>();
         const auto install=[&](const std::string& name,std::function<Datum(const Arguments&)> function){

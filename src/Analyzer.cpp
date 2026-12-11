@@ -46,7 +46,9 @@ namespace{
     };
 
     //变量引用：只存词法地址，不存名字
-    //真正取值要等到求值阶段，按(depth,index)到运行时环境里拿
+    //真正取值要等到求值阶段，按(depth,index)到运行时环境里拿。
+    //名字只用来报错：正常路径下地址不会越界，越界说明运行时环境被写乱了，
+    //这时抛出带名字的错误，比"no such slot"好查得多
     class VariableNode:public AST::ASTNodeBase{
         std::string name_;
         int depth_;
@@ -65,7 +67,10 @@ namespace{
     };
 
     //(if test yes no)
-    //只会求值被选中的那个分支，没写else时返回Void
+    //只会求值被选中的那个分支：test为真时alternative_根本不碰，反之consequent_不碰，
+    //所以 (if #f (/ 1 0) 2) 不会触发除零。
+    //没写else时返回Void，(if #f 1) 在交互里什么都不打印，也不会被当成#f。
+    //分支带着tail_position往下传，所以 (if c (f x) (g y)) 里两个调用都是尾调用
     class IfNode:public AST::ASTNodeBase{
         AST::ASTNode test_;
         AST::ASTNode consequent_;
@@ -86,8 +91,10 @@ namespace{
     };
 
     //(begin e1 e2 ...)
-    //前面的表达式只要副作用，最后一个是整个begin的值
-    //最后一项带着尾位置标记，所以 (begin ... (f x)) 里的调用仍然是尾调用
+    //前面的表达式只要副作用，最后一个是整个begin的值。
+    //空的 (begin) 在分析阶段就被拒绝了，所以这里body_至少有一项。
+    //最后一项带着尾位置标记，所以 (begin ... (f x)) 里的调用仍然是尾调用；
+    //前面的项一律按非尾位置求值，它们的返回值直接丢掉
     class BeginNode:public AST::ASTNodeBase{
         std::vector<AST::ASTNode> body_;
     public:
@@ -101,8 +108,11 @@ namespace{
     };
 
     //(define x e)：只在顶层出现
-    //槽位号是分析阶段就分配好的，求值时必须在同一个位置add，
-    //否则后面所有顶层定义都会错位
+    //槽位号是分析阶段就分配好的，求值时必须在同一个位置追加，
+    //否则后面所有顶层定义都会错位，所以这里先用size()核对一次。
+    //顺序也很关键：先占位再求值，初始化式里才能递归引用自己
+    //（(define (f n) (f (- n 1))) 的函数体在分析时就要能解析到f），
+    //而且万一求值抛异常，运行时也不会少一个槽位
     class DefineNode:public AST::ASTNodeBase{
         std::string name_;
         int index_;
@@ -124,6 +134,9 @@ namespace{
     };
 
     //(set! x e)：只改已经存在的绑定，返回Void
+    //depth_可能不是0：闭包里改外层变量时，地址指向外层那一帧，
+    //这正是计数器闭包能动同一个n的原因。
+    //赋值表达式先求值再写回，所以 (set! x (+ x 1)) 用的是旧的x
     class SetNode:public AST::ASTNodeBase{
         std::string name_;
         int depth_;
@@ -145,7 +158,11 @@ namespace{
     };
 
     //(lambda (x y . rest) body ...)
-    //求值这一步只负责把参数表和body包成闭包，并捕获当前环境
+    //求值这一步只负责把参数表和body包成闭包，并捕获当前环境。
+    //parameters_的顺序就是CompileEnv::add的顺序，rest_永远排在最后，
+    //运行时ClosureProcedure::apply按同样的顺序往新帧里放值，下标才对得上。
+    //shared_from_this是为了让闭包返回以后环境还活着：
+    //(define (make-counter n) (lambda () (set! n (+ n 1)) n)) 里那个n就靠这个活下来
     class LambdaNode:public AST::ASTNodeBase{
         std::vector<std::string> parameters_;
         std::optional<std::string> rest_;
@@ -159,9 +176,11 @@ namespace{
     };
 
     //(operator operand ...)
-    //先求operator，再从左到右求各个操作数，最后调用
+    //operator本身可以是任意表达式，例如 ((if #t + -) 3 4)，
+    //所以先求operator，再从左到右求各个操作数，最后调用。
     //如果这个调用处在尾位置，就不在这里真正调用，而是把TailCall交回去，
-    //由Evaluator的蹦床继续分派，这样尾递归不会消耗C++栈
+    //由Evaluator的蹦床继续分派，这样尾递归不会消耗C++栈。
+    //非尾位置走Arguments视图，实参不复制；尾位置要把实参交给上层，才复制一份vector
     class ApplyNode:public AST::ASTNodeBase{
         AST::ASTNode procedure_;
         std::vector<AST::ASTNode> arguments_;
@@ -209,8 +228,10 @@ namespace Analyzer{
             return (std::find(root->local_vars.begin(),root->local_vars.end(),name)!=root->local_vars.end());
         }
 
-        //(define x e) 和 (define (f x) body ...) 都走这里
-        //后者先改写成 (define f (lambda (x) body ...))，后面就只剩一种情况
+        //(define x  e) 和 (define (f x) body ...) 都走这里
+        //后者先改写成 (define f (lambda (x) body ...))，后面就只剩一种情况。
+        //检查顺序是有意的：先确认在顶层、再看形状、再查重名，最后才占槽位；
+        //重名检查必须排在add之前，否则自己刚加的名字会把自己判成重复
         AST::ASTNode analyze_define(const std::vector<Datum>& items,Frame::CompileEnv& environment){
             if(!environment.is_global()){
                 bad("define is only allowed at the top level");
@@ -264,7 +285,9 @@ namespace Analyzer{
         }
 
         //(lambda formals body ...)
-        //参数表支持三种形状：固定参数、至少一个(x . rest)、纯args
+        //formals有三种形状：固定参数表 (x y)、带rest的点对 (x . rest)、纯rest args。
+        //点对走while沿cdr扫，扫到符号就是rest参数，扫到空表就是纯固定参数，
+        //扫到别的东西（数字、字符串）说明参数表本身写坏了。
         //重名参数在这里就拒绝；分析函数体时开一个子环境，参数按顺序占槽位
         AST::ASTNode analyze_lambda(const std::vector<Datum>& items,Frame::CompileEnv& environment){
             if(items.size()<3){
@@ -326,7 +349,10 @@ namespace Analyzer{
             return (AST::ASTNode(new LambdaNode(std::move(parameters),std::move(rest),std::move(body))));
         }
 
-        //原子datum的分析：能当字面量的直接包起来，符号就解析成变量引用
+        //原子datum的分析：能当字面量的直接包起来，符号就解析成变量引用。
+        //未绑定的变量在分析阶段就报错，而不是拖到求值时才炸：
+        //这样 (lambda (x) undefined-name) 一被定义就会失败，错误位置更准。
+        //过程、Void这些类型不会出现在源码里，真出现了说明datum构造错了
         AST::ASTNode analyze_atom(const Datum& datum,Frame::CompileEnv& environment){
             switch(datum.getType()){
                 case Datum_Type::D_Boolean:
@@ -354,7 +380,10 @@ namespace Analyzer{
 
     //分析入口：datum进来，AST出去
     //pair先看头是不是特殊形式关键字，不是就按过程调用处理；
-    //quote里的内容原样当字面量，不往下分析
+    //quote里的内容原样当字面量，不往下分析。
+    //注意"头是符号但不是关键字"也走调用这条路：没有接入Expander时，
+    //(let ((x 1)) x) 会被当成调用名为let的过程，于是报"未绑定变量let"，
+    //这正是ANALYZER模式期望的行为
     AST::ASTNode analyze(const Datum_Utility::Datum& datum,Frame::CompileEnv& environment){
         if(datum.getType()!=Datum_Type::D_Pair){
             return (analyze_atom(datum,environment));

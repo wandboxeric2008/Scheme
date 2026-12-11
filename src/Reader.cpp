@@ -198,7 +198,9 @@ namespace Reader{
     namespace{
         //token的分隔符
         //除了CharSets里那套空白和括号，单引号、反引号、逗号也必须结束一个token：
-        //否则 (a'b) 会把 a'b 整个读成一个符号，后面的 quote 就没了
+        //否则 (a'b) 会把 a'b 整个读成一个符号，后面的 quote 就没了。
+        //逗号这里只负责让token停下，它后面是不是@由read_datum分派时再看。
+        //EOF也算分隔符，否则最后一个token读不到结尾会一直等输入
         bool is_token_delimiter(int character){
             if(character==-1){
                 return (true);
@@ -233,7 +235,9 @@ namespace Reader{
 
         //读字符串，开头的双引号已经消费掉了
         //只认 \n \t \\ \" 四种转义，其他反斜杠序列一律报错；
-        //读到EOF还没遇到右引号也报错，不能返回半截字符串
+        //读到EOF还没遇到右引号也报错，不能返回半截字符串。
+        //字符串内部的分号、括号都是普通字符，不参与词法，所以不会被当成注释或列表边界；
+        //反过来，反斜杠后面紧跟EOF（也就是 "\<EOF>"）也要报错，不能悄悄结束
         Datum read_string(CharStream& stream){
             std::string value;
             while(true){
@@ -279,7 +283,9 @@ namespace Reader{
 
         //读字符字面量，# 已消费、\ 还在流里
         //按项目规范只支持单个ASCII字符：取一个字符后，后面必须紧跟分隔符，
-        //所以 #\a 合法，#\space 报错；#\( 也合法，( 本身就是那个字符
+        //所以 #\a 合法，#\space 报错；#\( 也合法，( 本身就是那个字符。
+        //注意取字符时不能先判断它是不是分隔符：#\(、#\)、#\"、#\; 都表示字符本身，
+        //要先把字符读掉，再去检查它后面那个字符是不是分隔符
         Datum read_character(CharStream& stream){
             if(stream.get()!='\\'){
                 fail("invalid character literal");
@@ -295,8 +301,11 @@ namespace Reader{
         }
 
         //读 # 开头的字面量，# 已消费
-        //分三种：#\ 是字符、#t/#f 是布尔、#b/#o/#d/#x 是带进制的数
-        //布尔后面必须跟分隔符，否则 #true 会被当成一个整体而漏过错误
+        //分三种：#\ 是字符、#t/#f 是布尔、#b/#o/#d/#x 是带进制的数。
+        //布尔后面必须跟分隔符，否则 #true 会被当成一个整体而漏过错误；
+        //进制数要把"#"拼回token再交给validNumber，因为它认的是完整的外部表示，
+        //这样 #x2a、#b101、#d-42 都走同一条解析路径；
+        //其他前缀（比如 #e、#i）不在子集里，直接按未知语法报错
         Datum read_hash(CharStream& stream){
             const int next=stream.peek();
             if(next==-1){
@@ -327,7 +336,12 @@ namespace Reader{
 
         //读列表，左括号已经消费掉了
         //循环里每轮先跳过空白和注释，再按首字符分成三种情况：
-        //右括号收尾、点号进入点对处理、其他情况读一个datum压进elements
+        //右括号收尾、点号进入点对处理、其他情况读一个datum压进elements。
+        //点必须同时满足三个条件，缺一个就是错误：
+        //  点前已经至少有一个元素，否则 (. a)
+        //  点后恰好有一个datum，否则 (a .) 或 (a . b c)
+        //  整张表只能有一个点，否则 (a . b . c)
+        //(a . (b . c)) 不需要特判：尾部本身又是一个点对，递归读完再拼即可
         Datum read_list(CharStream& stream){
             std::vector<Datum> elements;
             while(true){
@@ -388,7 +402,9 @@ namespace Reader{
 
         //读一个普通原子
         //先按数字解析，失败再按符号解析，两个都不是就报错；
-        //注意token是整体判断的，12abc 不能被拆成 12 和 abc
+        //注意token是整体判断的，12abc 不能被拆成 12 和 abc。
+        //顺序不能反：+23 既像符号又像数字，先试数字才能得到23；
+        //而单独的 +、- 会被validNumber拒绝，再被validSymbol收下，正好是运算符本身
         Datum read_atom(CharStream& stream,int first){
             const std::string token=read_token(stream,static_cast<char>(first));
             const std::optional<std::variant<int,std::pair<int,int>>> number=Lexer::validNumber(token);
@@ -402,7 +418,9 @@ namespace Reader{
         }
 
         //读引号缩写，构造 (quote x) 这样的表
-        //'x 读成 (quote x)，`x 读成 (quasiquote x)，,x 和 ,@x 同理
+        //'x 读成 (quote x)，`x 读成 (quasiquote x)，,x 和 ,@x 同理。
+        //缩写后面可以跟任意datum，所以这里递归调用read_datum；
+        //列表里出现缩写也没问题，因为read_list的每个元素也是走read_datum
         Datum read_quote(CharStream& stream,const char* name){
             if(!skip_space_and_comments(stream)){
                 fail(std::string("unexpected end of input after ")+name);
@@ -413,7 +431,8 @@ namespace Reader{
 
     //跳过空白和行注释，返回false表示已经到EOF
     //列表内部、顶层驱动都要用，所以放在Reader命名空间里公开
-    //注意函数名不能叫 skip_trivia：oj_main.cpp 里有个同名局部函数，非限定调用会二义
+    //注意函数名不能叫 skip_trivia：oj_main.cpp 里有个同名局部函数，非限定调用会二义。
+    //行注释吃到换行或者EOF为止，换行本身也被吃掉，所以注释后面接表达式是安全的
     bool skip_space_and_comments(CharStream& stream){
         while(true){
             const int character=stream.peek();
@@ -440,8 +459,10 @@ namespace Reader{
     }
 
     //返回字符流中下一个完整的datum
-    //开头先跳过空白和注释；如果这里就已经EOF，说明调用者在没有datum时调用了它
-    //然后按首字符分派，括号、引号、字符串、#、普通原子各走各的分支
+    //开头先跳过空白和注释；如果这里就已经EOF，说明调用者在没有datum时调用了它。
+    //顶层驱动会先用skip_space_and_comments判断还有没有输入，所以这里的EOF异常
+    //实际上只会出现在"(a"、(a . 这种半截输入里，属于真正的语法错误。
+    //单独的右括号走到这里也报错，因为括号不配对
     Datum read_datum(CharStream& stream){
         if(!skip_space_and_comments(stream)){
             fail("unexpected end of input");

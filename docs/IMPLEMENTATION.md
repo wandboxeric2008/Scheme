@@ -62,8 +62,10 @@
 
 - `Frame::CompileEnv` 在分析期给每个名字分配 `(depth, index)`：
   depth 是跨越几层环境，index 是本层第几个槽位。
-- `Frame::Env` 在运行期就是“一个 `vector<Datum>` + 指向外层环境的
-  `shared_ptr`”。`get/set` 先按 depth 向外走，再按 index 取值。
+- `Frame::Env` 在运行期是“一组槽位 + 指向外层环境的 `shared_ptr`”。
+  前 4 个槽位直接内嵌在对象里，多出来的才放进 `vector`，这样普通的两三个
+  参数的调用帧不需要额外的堆分配。`get/set` 先按 depth 向外走，再按 index
+  取值，内嵌段和 `vector` 段用同一个下标顺序，所以调用方看不出区别。
 
 两者一致的前提是**添加顺序一致**：`lambda` 分析时按参数顺序调用
 `CompileEnv::add`，调用时 `ClosureProcedure::apply` 也按同样顺序 `Env::add`。

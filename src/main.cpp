@@ -36,8 +36,10 @@ namespace{
 }
 
 int main(){
-    //编译期环境登记名字，运行时环境装原语，两边顺序必须一致
-    //这一步只做一次，后面所有输入共用同一套环境，所以define的变量能留到下一行
+    //编译期环境登记名字，运行时环境装原语，两边顺序必须一致。
+    //这一步只做一次，后面所有输入共用同一套环境，所以define的变量能留到下一行。
+    //两个环境都不能放在循环里重建：重建一次，之前define的名字和值就都没了，
+    //而且新名字的槽位会从头开始，和已经分析过的AST对不上
     Frame::CompileEnv compile_environment;
     std::shared_ptr<Frame::Env> environment;
     try{
@@ -70,7 +72,9 @@ int main(){
         catch(const std::exception& error){
             report(error);
             //读坏一个datum不能把整个会话结束掉：
-            //丢掉这一行剩下的内容，继续读下一条
+            //丢掉这一行剩下的内容，继续读下一条。
+            //之所以按行丢而不是按datum丢，是因为Reader出错时已经不知道
+            //自己停在哪个结构里了，强行按datum同步很容易越跳越乱
             int character=-1;
             while((character=input.peek())!=-1&&character!='\n'){
                 input.get();
@@ -92,7 +96,9 @@ int main(){
 
             const AST::ASTNode ast=Analyzer::analyze(*expanded,compile_environment);
             const Datum value=Evaluator::evaluate(*ast.get(),*environment,true);
-            //define、set!、write这些返回Void，不打印；其他值按可读表示打印一行
+            //define、set!、write这些返回Void，不打印；其他值按可读表示打印一行。
+            //这里判断的是值本身而不是语法：一条if表达式也可能返回Void（没写else），
+            //同样不应该在交互里刷出一行#<void>
             if(value.getType()!=Datum_Type::D_Void){
                 value.base->write(std::cout);
                 std::cout<<'\n';
