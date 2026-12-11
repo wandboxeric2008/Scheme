@@ -1,0 +1,44 @@
+{
+  "_说明": "键 = 函数名；值 = 字符串注释，或 {summary, detail, params, returns, note} 对象。支持 // 整行注释与尾随逗号。保存后重新悬停立即生效，无需重启。",
+  "_header": "**📝 {name} · 自定义注释**",
+
+  "printf": {
+    "summary": "按 format 指定的格式，把内容打印到标准输出。",
+    "params": [
+      { "name": "format", "desc": "格式字符串：%d 整数、%s 字符串、%f 浮点、%c 字符、%x 十六进制" },
+      { "name": "...", "desc": "与格式符一一对应的可变参数" }
+    ],
+    "returns": "成功打印的字符数；出错返回负值",
+    "note": "输出默认带缓冲，需要立即显示可调用 fflush(stdout)。"
+  },
+  "malloc": {
+    "summary": "在堆上动态分配 size 字节内存，内容不初始化。",
+    "params": [{ "name": "size", "desc": "要分配的字节数" }],
+    "returns": "成功返回内存首地址指针；失败返回 NULL",
+    "note": "用完必须 free 释放，否则内存泄漏。"
+  },
+  "free": "释放 malloc/calloc/realloc 分配的内存；参数为 NULL 时什么也不做。",
+  "memset": {
+    "summary": "把 ptr 起始的 n 字节内存全部设置为值 c。",
+    "params": [
+      { "name": "ptr", "desc": "目标内存首地址" },
+      { "name": "c", "desc": "要写入的字节值（0~255）" },
+      { "name": "n", "desc": "字节数" }
+    ],
+    "returns": "返回 ptr"
+  },
+  "memcpy": {
+    "summary": "把 src 起始的 n 字节复制到 dst。",
+    "params": [
+      { "name": "dst", "desc": "目标地址" },
+      { "name": "src", "desc": "源地址" },
+      { "name": "n", "desc": "字节数" }
+    ],
+    "returns": "返回 dst",
+    "note": "内存区域重叠时请用 memmove。"
+  },
+  "strlen": "返回字符串长度（不含结尾的 \\0）。",
+  "sizeof": "编译期求类型或变量占用的字节数；是运算符而不是函数。",
+    "nodiscard":"如果未使用函数的返回值，会发出警告",
+    "ostream":"常见的有：cout输出到终端，ofstream输出到磁盘文件，ofstringstream输出到字符串"
+}
