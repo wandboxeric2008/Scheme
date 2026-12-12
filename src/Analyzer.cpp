@@ -1,7 +1,6 @@
 #include"Analyzer.h"
 #include"DatumUtil.h"
 #include"Exception.h"
-
 #include<algorithm>
 #include<optional>
 #include<string>
