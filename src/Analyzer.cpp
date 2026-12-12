@@ -11,22 +11,28 @@
 namespace AST{
     ASTNode::ASTNode(ASTNodeBase* value):root(value){}
     ASTNode::ASTNode(std::shared_ptr<ASTNodeBase> value):root(std::move(value)){}
-    ASTNodeBase* ASTNode::operator->() const{return root.get();}
-    ASTNodeBase& ASTNode::operator*() const{return *root;}
-    ASTNodeBase* ASTNode::get() const{return root.get();}
+    //返回指向AST节点的裸指针
+    ASTNodeBase* ASTNode::operator->() const{
+        return root.get();
+    }
+    //返回AST节点
+    ASTNodeBase& ASTNode::operator*() const{
+        return *root;
+    }
+    //返回指向AST节点的裸指针
+    ASTNodeBase* ASTNode::get() const{
+        return root.get();
+    }
 }
-
 namespace{
     using namespace Datum_Utility;
     using namespace Frame;
     using namespace Evaluator;
-
-    //语法形状不对时统一从这里抛
+    //语法形状不对时统一从这里报错
     [[noreturn]] void bad(const std::string& message){
         throw SchemeException::Incorrect_Form(message);
     }
-
-    //把datum拆成proper list，拆不开就说明这个特殊形式的形状不对
+    //把datum拆成proper-list，拆不开则报错退出
     std::vector<Datum> require_list(const Datum& datum,const char* form){
         std::vector<Datum> items;
         if(!list_to_vector(datum,items)){
@@ -34,27 +40,27 @@ namespace{
         }
         return items;
     }
-
-    //字面量：数字、字符串、字符、布尔、空表，以及quote后面的东西
-    //这些节点的值在分析阶段就定下来了，求值时原样返回
+    //一个字面量
+    //字面量包括：integer/rational、character、boolean、空表、quote后面的东西
     class LiteralNode:public AST::ASTNodeBase{
-        Datum value_;
-    public:
-        explicit LiteralNode(Datum value):value_(std::move(value)){}
-        EvalResult eval(Env&,bool) const override{return EvalResult(value_);}
+        private:
+            Datum value_;//token封装
+        public:
+            //根据token封装value构造一个字面量
+            explicit LiteralNode(Datum value):value_(std::move(value)){}
+            //返回token封装
+            EvalResult eval(Env&,bool) const override{
+                return EvalResult(value_);
+            }
     };
-
-    //变量引用：只存词法地址，不存名字
-    //真正取值要等到求值阶段，按(depth,index)到运行时环境里拿。
-    //名字只用来报错：正常路径下地址不会越界，越界说明运行时环境被写乱了，
-    //这时抛出带名字的错误，比"no such slot"好查得多
+    //变量与值
     class VariableNode:public AST::ASTNodeBase{
-        std::string name_;
-        int depth_;
-        int index_;
+        std::string name_;//变量名
+        int depth_;//先对于当前环境的depth
+        int index_;//先对于当前环境的index
     public:
-        VariableNode(std::string name,int depth,int index)
-            :name_(std::move(name)),depth_(depth),index_(index){}
+        VariableNode(std::string name,int depth,int index):name_(std::move(name)),depth_(depth),index_(index){}
+        //尝试查找变量的值，找不着就报错退出
         EvalResult eval(Env& environment,bool) const override{
             try{
                 return EvalResult(environment.get(depth_,index_));
@@ -64,86 +70,74 @@ namespace{
             }
         }
     };
-
-    //(if test yes no)
-    //只会求值被选中的那个分支：test为真时alternative_根本不碰，反之consequent_不碰，
-    //所以 (if #f (/ 1 0) 2) 不会触发除零。
-    //没写else时返回Void，(if #f 1) 在交互里什么都不打印，也不会被当成#f。
-    //分支带着tail_position往下传，所以 (if c (f x) (g y)) 里两个调用都是尾调用
+    //(if test yes no)的封装
     class IfNode:public AST::ASTNodeBase{
-        AST::ASTNode test_;
-        AST::ASTNode consequent_;
-        std::optional<AST::ASTNode> alternative_;
-    public:
-        IfNode(AST::ASTNode test,AST::ASTNode consequent,std::optional<AST::ASTNode> alternative)
-            :test_(std::move(test)),consequent_(std::move(consequent)),alternative_(std::move(alternative)){}
-        EvalResult eval(Env& environment,bool tail_position) const override{
-            const Datum test=evaluate(*test_.get(),environment,false);
-            if(is_true(test)){
-                return consequent_->eval(environment,tail_position);
+        private:
+            AST::ASTNode test_;//条件
+            AST::ASTNode consequent_;//条件为真时执行的AST节点
+            std::optional<AST::ASTNode> alternative_;//条件为假时执行的AST节点
+        public:
+            IfNode(AST::ASTNode test,AST::ASTNode consequent,std::optional<AST::ASTNode> alternative):test_(std::move(test)),consequent_(std::move(consequent)),alternative_(std::move(alternative)){}
+            //根据if条件真假，返回对应的AST节点
+            //若if没有else分支，返回void
+            EvalResult eval(Env& environment,bool tail_position) const override{
+                const Datum test=evaluate(*test_.get(),environment,false);
+                if(is_true(test)){
+                    return consequent_->eval(environment,tail_position);
+                }
+                if(alternative_){
+                    return (*alternative_)->eval(environment,tail_position);
+                }
+                return EvalResult(make_void());
             }
-            if(alternative_){
-                return (*alternative_)->eval(environment,tail_position);
-            }
-            return EvalResult(make_void());
-        }
     };
-
-    //(begin e1 e2 ...)
-    //前面的表达式只要副作用，最后一个是整个begin的值。
-    //空的 (begin) 在分析阶段就被拒绝了，所以这里body_至少有一项。
-    //最后一项带着尾位置标记，所以 (begin ... (f x)) 里的调用仍然是尾调用；
-    //前面的项一律按非尾位置求值，它们的返回值直接丢掉
+    //(begin a1 a2 ...)
+    //空的begin已在分析阶段被拒绝
     class BeginNode:public AST::ASTNodeBase{
-        std::vector<AST::ASTNode> body_;
+        std::vector<AST::ASTNode> body_;//按照顺序存着begin的AST节点
     public:
         explicit BeginNode(std::vector<AST::ASTNode> body):body_(std::move(body)){}
+        //按照begin列表顺序一个个计算求值，返回最后一个的值
         EvalResult eval(Env& environment,bool tail_position) const override{
-            for(size_t i=0;i+1<body_.size();++i){
+            for(size_t i=0;i+1<body_.size();i++){
                 evaluate(*body_[i].get(),environment,false);
             }
             return body_.back()->eval(environment,tail_position);
         }
     };
-
-    //(define x e)：只在顶层出现
-    //槽位号是分析阶段就分配好的，求值时必须在同一个位置追加，
-    //否则后面所有顶层定义都会错位，所以这里先用size()核对一次。
-    //顺序也很关键：先占位再求值，初始化式里才能递归引用自己
-    //（(define (f n) (f (- n 1))) 的函数体在分析时就要能解析到f），
-    //而且万一求值抛异常，运行时也不会少一个槽位
+    //(define x e)
+    //只允许在顶层出现
     class DefineNode:public AST::ASTNodeBase{
-        std::string name_;
-        int index_;
-        AST::ASTNode value_;
-    public:
-        DefineNode(std::string name,int index,AST::ASTNode value)
-            :name_(std::move(name)),index_(index),value_(std::move(value)){}
-        EvalResult eval(Env& environment,bool) const override{
-            if((int)environment.size()!=index_){
-                throw SchemeException::Evaluator_Error("global environment is out of sync while defining "+name_);
+        private:
+            std::string name_;//变量名
+            int index_;//全局环境的词法地址槽位数
+            AST::ASTNode value_;//定义内容（一个AST节点）
+        public:
+            DefineNode(std::string name,int index,AST::ASTNode value):name_(std::move(name)),index_(index),value_(std::move(value)){}
+            //执行定义过程，并返回void
+            EvalResult eval(Env& environment,bool) const override{
+                //变量数量不一致则报错
+                if((int)environment.size()!=index_){
+                    throw SchemeException::Evaluator_Error("global environment is out of sync while defining "+name_);
+                }
+                //先占位再求值，因为初始化式中可能递归引用自己
+                //而且万一求值异常，槽位也已创建，不会错位造成事故
+                environment.add(make_void());
+                const Datum value=evaluate(*value_.get(),environment,false);
+                environment.set(0,index_,value);
+                return EvalResult(make_void());
             }
-            //先占位再求值：初始化式里可能递归引用自己，
-            //而且万一求值抛异常，运行时环境的槽位也不会和编译期错开
-            environment.add(make_void());
-            const Datum value=evaluate(*value_.get(),environment,false);
-            environment.set(0,index_,value);
-            return EvalResult(make_void());
-        }
     };
-
-    //(set! x e)：只改已经存在的绑定，返回Void
-    //depth_可能不是0：闭包里改外层变量时，地址指向外层那一帧，
-    //这正是计数器闭包能动同一个n的原因。
-    //赋值表达式先求值再写回，所以 (set! x (+ x 1)) 用的是旧的x
+    //(set! x e)
+    //只改已经存在的绑定
     class SetNode:public AST::ASTNodeBase{
-        std::string name_;
+        std::string name_;//变量名
         int depth_;
         int index_;
-        AST::ASTNode value_;
+        AST::ASTNode value_;//要新绑定的值
     public:
-        SetNode(std::string name,int depth,int index,AST::ASTNode value)
-            :name_(std::move(name)),depth_(depth),index_(index),value_(std::move(value)){}
+        SetNode(std::string name,int depth,int index,AST::ASTNode value):name_(std::move(name)),depth_(depth),index_(index),value_(std::move(value)){}
+        //执行修改该变量的值，并返回void
         EvalResult eval(Env& environment,bool) const override{
             const Datum value=evaluate(*value_.get(),environment,false);
             try{
@@ -155,25 +149,22 @@ namespace{
             return EvalResult(make_void());
         }
     };
-
     //(lambda (x y . rest) body ...)
-    //求值这一步只负责把参数表和body包成闭包，并捕获当前环境。
-    //parameters_的顺序就是CompileEnv::add的顺序，rest_永远排在最后，
-    //运行时ClosureProcedure::apply按同样的顺序往新帧里放值，下标才对得上。
-    //shared_from_this是为了让闭包返回以后环境还活着：
-    //(define (make-counter n) (lambda () (set! n (+ n 1)) n)) 里那个n就靠这个活下来
+    //注意：lambda不仅包含了一个匿名过程/函数，也捕获了其当前的环境
     class LambdaNode:public AST::ASTNodeBase{
-        std::vector<std::string> parameters_;
-        std::optional<std::string> rest_;
-        std::vector<AST::ASTNode> body_;
-    public:
-        LambdaNode(std::vector<std::string> parameters,std::optional<std::string> rest,std::vector<AST::ASTNode> body)
-            :parameters_(std::move(parameters)),rest_(std::move(rest)),body_(std::move(body)){}
-        EvalResult eval(Env& environment,bool) const override{
-            return EvalResult(Datum(std::make_shared<ClosureProcedure>(parameters_,rest_,body_,environment.shared_from_this())));
-        }
+        private:
+            std::vector<std::string> parameters_;//固定参数列表
+            std::optional<std::string> rest_;//剩余参数列表
+            std::vector<AST::ASTNode> body_;//函数体
+        public:
+            LambdaNode(std::vector<std::string> parameters,std::optional<std::string> rest,std::vector<AST::ASTNode> body):parameters_(std::move(parameters)),rest_(std::move(rest)),body_(std::move(body)){}
+            //返回一个lambda对应闭包的封装
+            EvalResult eval(Env& environment,bool) const override{
+                return EvalResult(Datum(std::make_shared<ClosureProcedure>(parameters_,rest_,body_,environment.shared_from_this())));
+            }
     };
 
+    //？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？
     //(operator operand ...)
     //operator本身可以是任意表达式，例如 ((if #t + -) 3 4)，
     //所以先求operator，再从左到右求各个操作数，最后调用。
