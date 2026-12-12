@@ -8,60 +8,50 @@
 #include<vector>
 
 namespace Lexer{
-    //判断symbol是否为Symbol
-    bool validSymbol(const std::string& symbol){
-        if(symbol=="+"||symbol=="-"||symbol=="..."){
+    //判断symbol_的token类型是否为symbol
+    bool validSymbol(const std::string& symbol_){
+        if(symbol_=="+"||symbol_=="-"||symbol_=="..."){
             return true;
         }
-        if(symbol.empty()||!CharSets::is_initial(symbol[0])){
+        if(symbol_.empty()||!CharSets::is_initial(symbol_[0])){
             return false;
         }
-        for(size_t i=1;i<=symbol.size()-1;i++){
-            if(!CharSets::is_special_subsequent(symbol[i])){
+        for(size_t i=1;i<=symbol_.size()-1;i++){
+            if(!CharSets::is_special_subsequent(symbol_[i])){
                 return false;
             }
         }
         return true;
     }
-
-    //判断ch是否为一个数字
+    //判断ch是否为一个数字（0~9）
     bool CharSets::is_digit(char ch){
         return ch>='0'&&ch<='9';
     }
-
     //判断ch是否为十六进制数的一位
     bool CharSets::is_hex_digit(char ch){
         return is_digit(ch)||(ch>='a'&&ch<='f')||(ch>='A'&&ch<='F');
     }
-
-    //判断ch是否符合普通标识符的首字符的规则
+    //判断ch是否符合普通symbol的首字符规则
     bool CharSets::is_initial(char ch){
         return (ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||ch=='!'||ch=='$'||ch=='%'||ch=='&'||ch=='*'||ch=='/'||ch==':'||ch=='<'||ch=='='||ch=='>'||ch=='?'||ch=='^'||ch=='_'||ch=='~';
     }
-
-    //判断ch是否符合普通标识符的非首字符的规则
+    //判断ch是否符合普通symbol非首字符的规则
     bool CharSets::is_special_subsequent(char ch){
         return is_initial(ch)||(ch>='0'&&ch<='9')||ch=='+'||ch=='-'||ch=='.'||ch=='@';
     }
-
-    //判断ch是否为单字符的特殊标识符
+    //判断ch是否为单字符的特殊symbol
     bool CharSets::is_peculiar_identifier(char ch){
         return ch=='+'||ch=='-';
     }
-
     //判断ch是否为token的分隔符
     bool CharSets::is_delimiter(char ch){
         return ch==' '||ch=='\n'||ch=='\t'||ch=='\r'||ch=='('||ch==')'||ch=='"'||ch==';';
     }
-
     //判断ch是否为radix进制的一位
     bool digit_check(size_t radix,char ch){
         return (radix==2&&(ch=='1'||ch=='0'))||(radix==8&&ch>='0'&&ch<='7')||(radix==10&&CharSets::is_digit(ch))||(radix==16&&CharSets::is_hex_digit(ch));
     }
-
     //将number转化为整数或有理数，非法则返回nullopt
-    //返回的variant里，第一个分支是整数，第二个分支是(分子,分母)
-    //进制前缀只认 #b/#o/#d/#x；有理数分母按无符号数解析，所以 1/-2 不合法
     std::optional<std::variant<int,std::pair<int,int>>> validNumber(const std::string& number){
         if(number.empty()){
             return std::nullopt;
@@ -176,72 +166,67 @@ namespace Lexer{
 }
 
 namespace Reader{
+    //CharStream的构造函数，根据输入流类型input构造
     CharStream::CharStream(std::istream& input):in_(input){}
-
     //返回字符流的下一个字符的asc
     //若到达结尾，则返回EOF
     int CharStream::peek() const{
         return in_.peek();
     }
-
     //返回字符流的下一个字符的asc并将其消耗
     //若到达结尾，则返回EOF
     int CharStream::get(){
         const int character=in_.get();
+        //与peek做区分
+        //get会消耗字符，因此需要检查是否进入下一行
+        //peek仅偷看不消耗，因此无需为换行操心
         if(character=='\n'){
             line_++;
         }
         return character;
     }
-
     namespace{
-        //token的分隔符
-        //除了CharSets里那套空白和括号，单引号、反引号、逗号也必须结束一个token：
-        //否则 (a'b) 会把 a'b 整个读成一个符号，后面的 quote 就没了。
-        //逗号这里只负责让token停下，它后面是不是@由read_datum分派时再看。
-        //EOF也算分隔符，否则最后一个token读不到结尾会一直等输入
+        //判断asc为character的char是否为分隔符
+        //分隔符：空格、括号、单引号、反引号、逗号
+        //注意：“,@”也会返回true，由read_datum解决
         bool is_token_delimiter(int character){
-            if(character==-1){
-                return true;
-            }
-            const char ch=static_cast<char>(character);
-            return Lexer::CharSets::is_delimiter(ch)||ch=='\''||ch=='`'||ch==',';
+            //character为EOF也算分隔符，否则最后一个token无法读出
+            return (character==EOF)||(Lexer::CharSets::is_delimiter((char)character))||(character==(int)'\'')||(character==(int)'`')||(character==(int)',');
         }
-
         //统一的报错出口
         //[[noreturn]]告诉编译器这里一定抛异常，后面的分支就不用写return
         [[noreturn]] void fail(const std::string& message){
             throw SchemeException::Reader_Error(message);
+            return;
         }
-
-        //从首字符开始，一直读到分隔符或EOF，得到完整的token
+        //从首字符char开始，沿字符串流stream一直读到分隔符或EOF，返回完整的token
         std::string read_token(CharStream& stream,char first){
             std::string token(1,first);
             while(!is_token_delimiter(stream.peek())){
-                token.push_back(static_cast<char>(stream.get()));
+                token.push_back((int)stream.get());
             }
             return token;
         }
-
-        //把validNumber的结果转成Datum
-        //variant的第一个分支是int，第二个分支是pair(分子,分母)
+        //把validNumber的结果转成Datum并返回
         Datum from_number(const std::variant<int,std::pair<int,int>>& number){
-            if(const auto* integer=std::get_if<int>(&number)){
+            //get_if<T>(&variant_)用于判断variant是否保存着类型为T的变量
+            //是，则返回该变量的地址（指针）
+            //否，则返回nullptr
+            if(const int* integer=std::get_if<int>(&number)){
                 return Datum(std::make_shared<IntegerDatum>(*integer));
             }
             return Datum(std::make_shared<RationalNumberDatum>(std::get<std::pair<int,int>>(number)));
         }
-
-        //读字符串，开头的双引号已经消费掉了
-        //只认 \n \t \\ \" 四种转义，其他反斜杠序列一律报错；
-        //读到EOF还没遇到右引号也报错，不能返回半截字符串。
-        //字符串内部的分号、括号都是普通字符，不参与词法，所以不会被当成注释或列表边界；
-        //反过来，反斜杠后面紧跟EOF（也就是 "\<EOF>"）也要报错，不能悄悄结束
+        //读出完整的token-string并返回
+        //注意：开头的双引号已被消耗
+        //只认 \n \t \\ \" 四种转义，其他反斜杠均报错
+        //读到EOF还没遇到右引号也报错
+        //字符串内部的分号、括号都是看作普通字符
         Datum read_string(CharStream& stream){
             std::string value;
-            while(true){
+            while(1){
                 const int character=stream.get();
-                if(character==-1){
+                if(character==EOF){
                     fail("unterminated string literal");
                 }
                 if(character=='"'){
@@ -249,7 +234,7 @@ namespace Reader{
                 }
                 if(character=='\\'){
                     const int escaped=stream.get();
-                    if(escaped==-1){
+                    if(escaped==EOF){
                         fail("unterminated escape sequence in string literal");
                     }
                     switch(escaped){
@@ -275,42 +260,36 @@ namespace Reader{
                     }
                     continue;
                 }
-                value.push_back(static_cast<char>(character));
+                value.push_back((char)character);
             }
             return Datum(std::make_shared<StringDatum>(value));
         }
-
-        //读字符字面量，# 已消费、\ 还在流里
-        //按项目规范只支持单个ASCII字符：取一个字符后，后面必须紧跟分隔符，
-        //所以 #\a 合法，#\space 报错；#\( 也合法，( 本身就是那个字符。
-        //注意取字符时不能先判断它是不是分隔符：#\(、#\)、#\"、#\; 都表示字符本身，
-        //要先把字符读掉，再去检查它后面那个字符是不是分隔符
+        //读出字符串流stream中下一个完整的character并返回
+        //非法则报错
+        //注意：stream中“#”已消耗，“\\”未消耗
         Datum read_character(CharStream& stream){
             if(stream.get()!='\\'){
                 fail("invalid character literal");
             }
             const int character=stream.get();
-            if(character==-1){
+            if(character==EOF){
                 fail("character literal has no character after #\\");
             }
             if(!is_token_delimiter(stream.peek())){
                 fail("character literal must hold exactly one character");
             }
-            return Datum(std::make_shared<CharacterDatum>(static_cast<char>(character)));
+            return Datum(std::make_shared<CharacterDatum>((char)character));
         }
-
-        //读 # 开头的字面量，# 已消费
-        //分三种：#\ 是字符、#t/#f 是布尔、#b/#o/#d/#x 是带进制的数。
-        //布尔后面必须跟分隔符，否则 #true 会被当成一个整体而漏过错误；
-        //进制数要把"#"拼回token再交给validNumber，因为它认的是完整的外部表示，
-        //这样 #x2a、#b101、#d-42 都走同一条解析路径；
-        //其他前缀（比如 #e、#i）不在子集里，直接按未知语法报错
+        //读出完整的#开头的字面量并返回
+        //包括：#\<character>、#t/#f、#b/#o/#d/#x
+        //非法则报错
+        //注意：#已消耗
         Datum read_hash(CharStream& stream){
             const int next=stream.peek();
-            if(next==-1){
+            if(next==EOF){
                 fail("unexpected end of input after #");
             }
-            const char ch=static_cast<char>(next);
+            const char ch=(char)next;
             if(ch=='\\'){
                 return read_character(stream);
             }
@@ -325,40 +304,45 @@ namespace Reader{
                 stream.get();
                 const std::string token="#"+read_token(stream,ch);
                 const std::optional<std::variant<int,std::pair<int,int>>> number=Lexer::validNumber(token);
-                if(!number){
+                if(number==std::nullopt){
                     fail("invalid radix number literal: "+token);
                 }
+                //*number是表示optional里面的值，if(number==std::nullopt)分走了optional里面没有值的情况
                 return from_number(*number);
             }
             fail("unknown # syntax");
         }
-
-        //读列表，左括号已经消费掉了
-        //循环里每轮先跳过空白和注释，再按首字符分成三种情况：
-        //右括号收尾、点号进入点对处理、其他情况读一个datum压进elements。
-        //点必须同时满足三个条件，缺一个就是错误：
-        //  点前已经至少有一个元素，否则 (. a)
-        //  点后恰好有一个datum，否则 (a .) 或 (a . b c)
-        //  整张表只能有一个点，否则 (a . b . c)
-        //(a . (b . c)) 不需要特判：尾部本身又是一个点对，递归读完再拼即可
+        //读出字符串流stream中下一个完整的列表
+        //非法则报错
+        //注意：左括号已消耗
         Datum read_list(CharStream& stream){
+            //循环以下步骤
+            //- 跳过空白、注释，根据首字符分三种情况
+            //    - 右括号：收尾
+            //    - 点号：进入点对处理
+            //        - 若点前无元素，报错退出；否则继续
+            //        - 若点后元素个数不为1，报错退出；否则继续
+            //        - 若同层括号中出现多个点号，报错退出；否则继续
+            //    - 其他：读一个datum加入elements
+            //注意：同层括号中至多一个点号，(a . (b . c))成立，(a . b . c)非法
+            
             std::vector<Datum> elements;
-            while(true){
+            while(1){
+                //右括号不存在，报错退出
                 if(!skip_space_and_comments(stream)){
                     fail("unexpected end of input inside a list");
                 }
                 const int next=stream.peek();
+                //读到右括号，返回列表
                 if(next==')'){
                     stream.get();
                     return make_list(elements);
                 }
                 if(next=='.'){
-                    //点只在元素边界有意义，先看它是不是省略号
-                    //... 是宏的重复标记，必须当成符号读进来；
-                    //它也是唯一一个以点开头的合法标识符，所以这里可以特判
                     stream.get();
                     if(stream.peek()=='.'){
                         stream.get();
+                        //已连续两个点号，只能是‘...’，且后面必须为分隔符，否则报错退出
                         if(stream.peek()!='.'){
                             fail("invalid token starting with a dot");
                         }
@@ -369,8 +353,7 @@ namespace Reader{
                         elements.push_back(Datum(std::make_shared<SymbolDatum>("...")));
                         continue;
                     }
-                    //不是省略号，那它必须是一个孤立的点：后面得跟分隔符，
-                    //(a .b) 这种点后直接接字符的，是坏token
+                    //不是‘...’，则必须为一个孤立的点。前后必须都有元素，且后面紧跟分隔符，否则报错退出
                     if(!is_token_delimiter(stream.peek())){
                         fail("invalid token starting with a dot");
                     }
@@ -383,8 +366,7 @@ namespace Reader{
                     if(stream.peek()==')'){
                         fail("dot must be followed by exactly one datum");
                     }
-                    //点后恰好读一个datum当尾部，读完必须直接遇到右括号，
-                    //多一个元素就是 (a . b c) 这种错误
+                    //点后必须恰好有一个datum，读完必须有右括号
                     Datum tail=read_datum(stream);
                     if(!skip_space_and_comments(stream)){
                         fail("unexpected end of input after dotted tail");
@@ -398,14 +380,12 @@ namespace Reader{
                 elements.push_back(read_datum(stream));
             }
         }
-
-        //读一个普通原子
-        //先按数字解析，失败再按符号解析，两个都不是就报错；
-        //注意token是整体判断的，12abc 不能被拆成 12 和 abc。
-        //顺序不能反：+23 既像符号又像数字，先试数字才能得到23；
-        //而单独的 +、- 会被validNumber拒绝，再被validSymbol收下，正好是运算符本身
+        //读出字符串流stream中下一个完整的普通原子
+        //非法则报错
         Datum read_atom(CharStream& stream,int first){
-            const std::string token=read_token(stream,static_cast<char>(first));
+            //先当作number/rational读取，失败再当作symbol读取，两个都不是就报错退出
+            //这样+、-会被当作symbol，而±7/11会被当作数字
+            const std::string token=read_token(stream,(char)first);
             const std::optional<std::variant<int,std::pair<int,int>>> number=Lexer::validNumber(token);
             if(number){
                 return from_number(*number);
@@ -415,39 +395,39 @@ namespace Reader{
             }
             fail("invalid token: "+token);
         }
-
-        //读引号缩写，构造 (quote x) 这样的表
-        //'x 读成 (quote x)，`x 读成 (quasiquote x)，,x 和 ,@x 同理。
-        //缩写后面可以跟任意datum，所以这里递归调用read_datum；
-        //列表里出现缩写也没问题，因为read_list的每个元素也是走read_datum
+        //读出字符串流stream中下一个完整的quote，name是它的完整名称
+        //'x → quote
+        //`x → quasiquote
+        //,x → quote中求值
+        //,@x → quote中求值并展开到外层列表
         Datum read_quote(CharStream& stream,const char* name){
+            //不能为空
             if(!skip_space_and_comments(stream)){
                 fail(std::string("unexpected end of input after ")+name);
             }
+            //返回列表：<内容> <quote完整名>
             return make_list({Datum(std::make_shared<SymbolDatum>(name)),read_datum(stream)});
         }
     }
-
-    //跳过空白和行注释，返回false表示已经到EOF
-    //列表内部、顶层驱动都要用，所以放在Reader命名空间里公开
-    //注意函数名不能叫 skip_trivia：oj_main.cpp 里有个同名局部函数，非限定调用会二义。
-    //行注释吃到换行或者EOF为止，换行本身也被吃掉，所以注释后面接表达式是安全的
+    //跳过最前的连续空白和行注释并返回true，若到EOF则返回false
+    //行注释会吃到换行/EOF为止，换行本身也被吃掉
     bool skip_space_and_comments(CharStream& stream){
-        while(true){
+        while(1){
             const int character=stream.peek();
-            if(character==-1){
+            if(character==EOF){
                 return false;
             }
-            if(std::isspace(static_cast<unsigned char>(character))){
+            //isspace：判断是否为空格、\n、\t、\r
+            if(std::isspace((unsigned char)character)){
                 stream.get();
                 continue;
             }
-            //分号开始行注释，一直吃到换行或EOF
+            //分号开始行注释，一直吃到换行/EOF
             if(character==';'){
                 stream.get();
-                while(true){
+                while(1){
                     const int comment=stream.get();
-                    if(comment==-1||comment=='\n'){
+                    if(comment==EOF||comment=='\n'){
                         break;
                     }
                 }
@@ -456,13 +436,10 @@ namespace Reader{
             return true;
         }
     }
-
-    //返回字符流中下一个完整的datum
-    //开头先跳过空白和注释；如果这里就已经EOF，说明调用者在没有datum时调用了它。
-    //顶层驱动会先用skip_space_and_comments判断还有没有输入，所以这里的EOF异常
-    //实际上只会出现在"(a"、(a . 这种半截输入里，属于真正的语法错误。
-    //单独的右括号走到这里也报错，因为括号不配对
+    //返回字符串流stream中下一个完整的datum
     Datum read_datum(CharStream& stream){
+        //- 跳过空白和注释
+        //- 如果EOF，说明没有datum，报错退出；否则继续
         if(!skip_space_and_comments(stream)){
             fail("unexpected end of input");
         }
@@ -481,7 +458,7 @@ namespace Reader{
                 return read_quote(stream,"quasiquote");
             }
             case ',':{
-                //逗号后面再看到@就是unquote-splicing，否则是unquote
+                //区分处理",@"和","
                 if(stream.peek()=='@'){
                     stream.get();
                     return read_quote(stream,"unquote-splicing");
