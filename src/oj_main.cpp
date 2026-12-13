@@ -2,7 +2,6 @@
 #include "Evaluator.h"
 #include "Expander.h"
 #include "Reader.h"
-
 #include <cctype>
 #include <iostream>
 #include <string>
