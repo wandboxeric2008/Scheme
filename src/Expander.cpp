@@ -1,7 +1,6 @@
 #include"Expander.h"
 #include"DatumUtil.h"
 #include"Exception.h"
-
 #include<functional>
 #include<map>
 #include<optional>
@@ -14,57 +13,43 @@
 namespace Expander{
     namespace{
         using namespace Datum_Utility;
-
         //展开阶段的统一报错出口
         [[noreturn]] void bad(const std::string& message){
             throw SchemeException::Expander_Error(message);
         }
-
-        //判断datum是不是指定名字的符号
+        //判断datum是否：类型为symbol且内容为name
         bool is_named(const Datum& datum,const std::string& name){
             return datum.getType()==Datum_Type::D_Symbol&&symbol_text(datum)==name;
         }
-
-        //省略号在模式里是个特殊标记，不是普通符号
+        //判断datum是否：类型为symbol且内容为"..."
         bool is_ellipsis(const Datum& datum){
             return is_named(datum,"...");
         }
-
-        //一个模式变量的绑定
-        //普通变量只用到value_；带省略号的变量用它下面每一项的绑定填items_，
-        //sequence_就是用来区分"一个值"和"一串值"的。
-        //例如 ((make-list item ...) (list item ...)) 匹配 (make-list 1 2 3) 时，
-        //item 是 sequence_=true、items_ 有三个元素；嵌套省略号时 items_ 里放的
-        //又是 sequence_ 为真的绑定，深度自然就对应省略号的层数
+        //一组变量的封装
         struct Binding{
-            Datum value_=make_nil();
-            std::vector<Binding> items_;
-            bool sequence_=false;
+            Datum value_=make_nil();//普通变量存在这里
+            std::vector<Binding> items_;//...对应的变量存这里
+            bool sequence_=false;//本封装里是否是一串变量
         };
-
         using Bindings=std::map<std::string,Binding>;
-
-        //一条syntax-rules规则：左边是模式，右边是模板
+        //一条宏改写规则的封装
         struct Rule{
-            Datum pattern_;
-            Datum templ_;
+            Datum pattern_;//输入格式（宏方式输入）
+            Datum templ_;//处理格式（宏改写结果）
         };
-
-        //一个宏：名字、字面量标识符表、若干条规则
+        //一个宏的封装
         struct Macro{
-            std::string name_;
-            std::vector<std::string> literals_;
-            std::vector<Rule> rules_;
+            std::string name_;//名字
+            std::vector<std::string> literals_;//特殊标记（需要被当成symbol而非variable的东西）
+            std::vector<Rule> rules_;//改写规则
         };
-
-        //把列表拆成"元素序列+尾部"
-        //dotted_为真表示它不是proper list，尾部不是空表，例如 (a . b)
+        //一个列表的封装
         struct Sequence{
-            std::vector<Datum> elements_;
-            Datum tail_=make_nil();
-            bool dotted_=false;
+            std::vector<Datum> elements_;//列表展开成vector
+            Datum tail_=make_nil();//尾巴
+            bool dotted_=false;//true代表不是proper-list，false代表是proper-list
         };
-
+        //将datum变成一个列表的封装并返回
         Sequence split_sequence(const Datum& datum){
             Sequence sequence;
             sequence.tail_=make_nil();
@@ -77,18 +62,17 @@ namespace Expander{
             sequence.dotted_=(current.getType()!=Datum_Type::D_NIL);
             return sequence;
         }
-
-        //按元素和尾部重新拼成列表
+        //按向量elements和尾巴tail重新拼成列表并返回
         Datum rebuild(const std::vector<Datum>& elements,const Datum& tail){
             return make_list_with_tail(elements,tail);
         }
-
-        //收集一段模式里出现的模式变量名，用来处理零次重复的情况。
-        //为什么需要它：模式 (make-list item ...) 匹配 (make-list) 时一次都没重复，
-        //如果只从"每次迭代的绑定"里收集变量，item 就完全不会出现在绑定表里，
-        //模板里的 (list item ...) 再想数 item 有几项就会失败。
-        //所以零次重复时也要给这些变量建一个空的序列绑定
+        //收集一段模式里出现的有效模式变量名，写入out里
+        //pattern为当前检查的模式
+        //variables为所有属于该模式的变量名的集合
+        //out为本次收集到的模式变量名的集合
+        //考虑了0次重复，也收入out
         void collect_names(const Datum& pattern,const std::set<std::string>& variables,std::set<std::string>& out){
+            //遍历pattern中每个类型为symbol的东西，只要属于variables，就记入out
             if(pattern.getType()==Datum_Type::D_Symbol){
                 const std::string name=symbol_text(pattern);
                 if(variables.count(name)){
@@ -97,6 +81,7 @@ namespace Expander{
                 return;
             }
             if(pattern.getType()==Datum_Type::D_Pair){
+                //pair就拆成向量，再用for将向量中元素一个一个喂给collect_names识别
                 const Sequence sequence=split_sequence(pattern);
                 for(const auto& element:sequence.elements_){
                     collect_names(element,variables,out);
@@ -106,149 +91,177 @@ namespace Expander{
                 }
             }
         }
-
-        //模式匹配
         bool matches(const Datum& pattern,const Datum& form,Bindings& bindings,const std::set<std::string>& variables,const std::set<std::string>& literals);
-
-        //按元素逐个匹配列表
-        //index是模式走到第几个元素，position是输入走到第几个元素；
-        //遇到省略号要决定重复几次，这里用"先贪心、失败再回溯"的办法，
-        //因为后面的固定元素可能要求前面少重复几个。
-        //例如模式 (a b ... c) 匹配 (1 2 3 4)：先把 b 贪心吃到 4，发现 c 没东西可吃，
-        //再退回去让 b 少吃一个，直到 c 能对上为止。
-        //回溯用的是局部拷贝 base，失败就走下一轮，所以不会把脏绑定留给调用者
+        //判断pattern和form是否匹配
+        //pattern是模式
+        //form是输入
+        //index、position分别代表模式、输入的角标
+        //bindings代表已匹配的模式变量与其值的绑定关系的封装
+        //variables是模式变量的名字集合
+        //literals字面量标识符的集合
+        //注意：Bindings=map<string,Binding>，bindings的类型是Bindings，是变量名和值的绑定关系！
         bool matches_sequence(const Sequence& pattern,const Sequence& form,size_t index,size_t position,Bindings& bindings,const std::set<std::string>& variables,const std::set<std::string>& literals){
-            //模式元素走完了，剩下的输入必须能被模式尾部吃下
+        //遇到"..."，先贪心，再回溯
+        
+            //如果pattern走完了，它的tail必须能吃掉剩余的form
             if(index==pattern.elements_.size()){
+                //把剩余form放到一个datum-pair里
                 Datum rest=form.tail_;
-                for(size_t i=form.elements_.size();i>position;--i){
+                for(size_t i=form.elements_.size();i>position;i--){
                     rest=make_pair(form.elements_[i-1],rest);
                 }
+                //如果pattern不是proper-list，那就尝试匹配patterntail与刚造的那个pair
                 if(pattern.dotted_){
                     return matches(pattern.tail_,rest,bindings,variables,literals);
                 }
+                //如果pattern是proper-list，那就只有rest是nil的时候才能匹配
                 return is_nil(rest);
             }
-
-            const bool repeated=(index+1<pattern.elements_.size()&&is_ellipsis(pattern.elements_[index+1]));
-
-            //普通元素：直接和当前输入匹配，然后两边各前进一格
+            const bool repeated=(index+1<pattern.elements_.size()&&is_ellipsis(pattern.elements_[index+1]));//判断下一个pattern元素是否为"..."
+            //如果下一个pattern元素是普通元素，那么当前位置的pattern元素直接和当前位置的输入匹配，然后两边各进一格
             if(!repeated){
-                if(position>=form.elements_.size()){
-                    return false;
-                }
-                if(!matches(pattern.elements_[index],form.elements_[position],bindings,variables,literals)){
+                //这一位的pattern和form得匹配，同时form必须存在下一个元素，否则false
+                if(position>=form.elements_.size()||!matches(pattern.elements_[index],form.elements_[position],bindings,variables,literals)){
                     return false;
                 }
                 return matches_sequence(pattern,form,index+1,position+1,bindings,variables,literals);
             }
-
-            //带省略号的元素：重复次数从多到少试，第一个能走通的就接受
+            //若下一个pattern元素为"..."，先贪心再回溯
             const size_t maximum=form.elements_.size()-position;
-            for(size_t count=maximum+1;count-->0;){
-                Bindings base=bindings;
-                std::vector<Bindings> iterations;
-                iterations.reserve(count);
+            //注意：scheme中"..."的意思是前面的元素可以重复若干次（包括0次）
+            //因此count要从maximum+1到0要遍历一遍
+            for(size_t count=maximum+1;count>0;count--){
+                //代表已经匹配的模式变量的封装
+                Bindings base=bindings;//每次都要从bindings这个名单开始，这样弄完不会留痕影响下一轮绑定
+                std::vector<Bindings> iterations;//记录绑定表
+                iterations.reserve(count);//提前留好空间，避免后续不断扩容
                 bool okay=true;
                 for(size_t i=0;i<count;++i){
                     Bindings one=base;
+                    //后面的form首先得和pattern[index]匹配，才能被"..."吃掉
                     if(!matches(pattern.elements_[index],form.elements_[position+i],one,variables,literals)){
+                        //有一个不匹配，就无法连续了
                         okay=false;
                         break;
                     }
+                    //如果能连续匹配，就存入iterations
                     iterations.push_back(std::move(one));
                 }
                 if(!okay){
+                    //无法连续肯定不行，直接下一轮
                     continue;
                 }
-
+                //走到这里，说明能够连续吃掉count个元素，并且绑定关系存入了iterations
                 //找出这次重复新绑定的变量，它们要合成一个序列
-                std::set<std::string> fresh;
+                std::set<std::string> fresh;//相对于bindings，iterations中新增绑定的变量名
                 for(const auto& iteration:iterations){
                     for(const auto& entry:iteration){
+                        //iteration中出现而base中没有，将变量名加入fresh
                         if(!base.count(entry.first)){
                             fresh.insert(entry.first);
                         }
                     }
                 }
-
-                //零次重复也要给子模式里的变量建一个空序列，
-                //否则模板里的 (item ...) 算不出长度，像 (make-list) 这种用法就会失败
+                //零次重复也要建一个空序列
                 std::set<std::string> repeated_variables;
                 collect_names(pattern.elements_[index],variables,repeated_variables);
                 for(const auto& name:repeated_variables){
+                    //已经绑定或刚刚绑定都行，下一个
                     if(base.count(name)||fresh.count(name)){
                         continue;
                     }
+
+                    //没绑定过，存入base里
+                    
                     Binding empty;
-                    empty.sequence_=true;
+                    empty.sequence_=true;//注意：存入的变量一定是一串，只是可能长度为0
                     base[name]=std::move(empty);
                 }
-
-                //把每次迭代里同一个变量的绑定按顺序摞起来
+                //把每次迭代里同一个变量的绑定按顺序串起来
                 for(const auto& name:fresh){
                     Binding repeated_binding;
-                    repeated_binding.sequence_=true;
+                    repeated_binding.sequence_=true;//穿起来的一定是sequence，只是长度可能为1
                     for(const auto& iteration:iterations){
                         const auto found=iteration.find(name);
+                        //没有就跳过
                         if(found==iteration.end()){
                             continue;
                         }
+                        //有就追加一个绑定值
                         repeated_binding.items_.push_back(found->second);
                     }
                     base[name]=std::move(repeated_binding);
+                    //全部合并到base
                 }
-
+                //更新base，递归
                 if(matches_sequence(pattern,form,index+2,position+count,base,variables,literals)){
+                    //若匹配成功，更新bindings，返回true
                     bindings=std::move(base);
                     return true;
                 }
+                //若匹配失败，继续尝试下一个count
             }
+            //全部匹配失败，说明无法匹配
             return false;
         }
-
-        //匹配一个模式
-        //三种情况：模式变量、列表模式、常量
-        //变量第一次出现就绑定，之后出现必须和已绑定的值结构相等；
-        //字面量（含宏名本身）只按名字匹配；下划线匹配任何东西但不绑定
+        //判断pattern和form是否匹配
+        //pattern是模式
+        //form是输入
+        //bindings是已匹配的变量与值的绑定表
+        //variables是所有模式变量的名称的集合
+        //literals是所有模式字面量的集合
         bool matches(const Datum& pattern,const Datum& form,Bindings& bindings,const std::set<std::string>& variables,const std::set<std::string>& literals){
+        //- 模式变量一旦出现就绑定，再次绑定必须和已绑定的结构相同
+        //- 字面量（含宏名本身）只按名字匹配
+            //如果是symbol
             if(pattern.getType()==Datum_Type::D_Symbol){
                 const std::string name=symbol_text(pattern);
+                //"_"匹配任何东西
                 if(name=="_"){
                     return true;
                 }
+                //如果是模式字面量，或者不是模式变量，必须和name一模一样
                 if(literals.count(name)||!variables.count(name)){
                     return is_named(form,name);
                 }
+                //就是普通symbol
                 const auto found=bindings.find(name);
+                //曾经绑定过
                 if(found!=bindings.end()){
+                    //sequence_表明了不能多次绑定，返回false
                     if(found->second.sequence_){
                         return false;
                     }
+                    //可以多次绑定，但绑定的值必须一样，判断即可
                     return datum_equal(found->second.value_,form);
                 }
+                //没绑定过，现在绑定，返回true
                 Binding binding;
                 binding.value_=form;
                 bindings[name]=std::move(binding);
                 return true;
             }
-
+            //如果是列表（允许空-nil）
             if(pattern.getType()==Datum_Type::D_Pair||pattern.getType()==Datum_Type::D_NIL){
+                //类型不一样，false
                 if(form.getType()!=Datum_Type::D_Pair&&form.getType()!=Datum_Type::D_NIL){
                     return false;
                 }
+                //类型一样，拆成vector一个个匹配，返回结果
                 const Sequence pattern_sequence=split_sequence(pattern);
                 const Sequence form_sequence=split_sequence(form);
                 return matches_sequence(pattern_sequence,form_sequence,0,0,bindings,variables,literals);
             }
-
+            //其它类型，直接比较是否相同
             return datum_equal(pattern,form);
         }
-
-        //扫一遍模式，把所有模式变量名收进来
-        //下划线、省略号和字面量都不算变量
+        //扫一遍模式，把所有模式变量名返回
+        //不包括："_"、"..."、模式字面量
+        //pattern是模式
+        //literals是模式字面量的集合
         std::set<std::string> collect_variables(const Datum& pattern,const std::set<std::string>& literals){
-            std::set<std::string> variables;
+            std::set<std::string> variables;//模式变量名集合
+            //弄一个工具函数，输入datum，如果是"_"、"..."、模式字面量，不管；否则就将模式变量名加入variables中
             std::function<void(const Datum&)> walk=[&](const Datum& datum){
                 if(datum.getType()==Datum_Type::D_Symbol){
                     const std::string name=symbol_text(datum);
@@ -262,6 +275,7 @@ namespace Expander{
                     return;
                 }
                 if(datum.getType()==Datum_Type::D_Pair){
+                    //pair依旧拆成向量处理
                     const Sequence sequence=split_sequence(datum);
                     for(const auto& element:sequence.elements_){
                         walk(element);
@@ -271,40 +285,44 @@ namespace Expander{
                     }
                 }
             };
-            walk(pattern);
+            walk(pattern);//调用工具函数解决
             return variables;
         }
-
-        //模板展开
-        //这些名字在模板里必须原样保留，否则展开出来的结果就不再是核心语法或派生形式
+        //判断name是否为字面量需要原样保留，不能替换成别的
         bool is_keyword(const std::string& name){
-            static const std::set<std::string> keywords={
-                "quote","if","begin","define","set!","lambda","let","letrec",
-                "cond","and","or","else","=>","define-syntax","syntax-rules",
-                "unquote","unquote-splicing","quasiquote","..."};
+            static const std::set<std::string> keywords={"quote","if","begin","define","set!","lambda","let","letrec","cond","and","or","else","=>","define-syntax","syntax-rules","unquote","unquote-splicing","quasiquote","..."};
             return keywords.count(name)!=0;
         }
-
-        //数一下模板里的省略号要展开几次
-        //看这段模板里出现的模式变量，按当前下标走到底以后还剩几项；
-        //几个变量给出的长度必须一致，否则模板就是写错了
+        //返回模板中"..."需要展开的次数
+        //templ是需要检查的模板片段
+        //bindings是已绑定的<变量名-值>表
+        //variables是变量名集合
+        //indices是当前所处重复层级的下标路径，用来沿着嵌套的序列绑定找到当前层的数据
         int repetition_count(const Datum& templ,const Bindings& bindings,const std::set<std::string>& variables,const std::vector<int>& indices){
-            std::vector<int> counts;
+        //如果...前的结构中有多个变量，那它们的重复次数需一样，这是这个函数自带的纠错功能
+            std::vector<int> counts;//...前面的结构中每个变量的重复次数记录于此
             std::function<void(const Datum&)> walk=[&](const Datum& datum){
+                //类型为symbol
                 if(datum.getType()==Datum_Type::D_Symbol){
                     const std::string name=symbol_text(datum);
+                    //不是模式变量，不管
                     if(!variables.count(name)){
                         return;
                     }
-                    const auto found=bindings.find(name);
+                    //是模式变量
+                    const auto found=bindings.find(name);//如果找到，就是指向<name,binding>的迭代器
                     if(found==bindings.end()){
+                        //没绑定过，不管
                         return;
                     }
-                    const Binding* current=&found->second;
+                    //是模式变量且绑定过
+                    const Binding* current=&found->second;//指向name对应binding的指针
                     for(const int index:indices){
+                        //但它不是...的展开对象
                         if(!current->sequence_||index>=(int)current->items_.size()){
                             return;
                         }
+                        //是...的展开对象
                         current=&current->items_[(size_t)index];
                     }
                     if(current->sequence_){
@@ -779,7 +797,6 @@ namespace Expander{
             return macro;
         }
     }
-
     //展开器的持久状态：宏表、别名表、计数器和"定义区是否还没结束"的标志
     //它们要跨多次顶层展开一直保留，所以藏在Impl里
     struct Expander::Impl{
