@@ -21,8 +21,8 @@ namespace Evaluator{
     //一次调用的实参的封装
     //只读
     struct Arguments{
-        const Datum* data_=nullptr;
-        size_t count_=0;
+        const Datum* data_=nullptr;//指向实参数组的首地址
+        size_t count_=0;//参数个数
         //返回实参个数
         [[nodiscard]]size_t size() const{
             return count_;

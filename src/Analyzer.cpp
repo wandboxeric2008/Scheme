@@ -163,76 +163,76 @@ namespace{
                 return EvalResult(Datum(std::make_shared<ClosureProcedure>(parameters_,rest_,body_,environment.shared_from_this())));
             }
     };
-
-    //？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？？
     //(operator operand ...)
-    //operator本身可以是任意表达式，例如 ((if #t + -) 3 4)，
-    //所以先求operator，再从左到右求各个操作数，最后调用。
-    //如果这个调用处在尾位置，就不在这里真正调用，而是把TailCall交回去，
-    //由Evaluator的蹦床继续分派，这样尾递归不会消耗C++栈。
-    //非尾位置走Arguments视图，实参不复制；尾位置要把实参交给上层，才复制一份vector
     class ApplyNode:public AST::ASTNodeBase{
-        AST::ASTNode procedure_;
-        std::vector<AST::ASTNode> arguments_;
-    public:
-        ApplyNode(AST::ASTNode procedure,std::vector<AST::ASTNode> arguments)
-            :procedure_(std::move(procedure)),arguments_(std::move(arguments)){}
-        EvalResult eval(Env& environment,bool tail_position) const override{
-            const Datum procedure=evaluate(*procedure_.get(),environment,false);
-            const size_t count=arguments_.size();
-            //实参少的时候直接用栈上的数组，避免每次调用都分配一个vector；
-            //超过4个才退回到vector
-            Datum inline_arguments[4];
-            std::vector<Datum> heap_arguments;
-            const Datum* data=inline_arguments;
-            if(count>4){
-                heap_arguments.resize(count);
-                data=heap_arguments.data();
-            }
-            for(size_t i=0;i<count;++i){
+        private:
+            AST::ASTNode procedure_;//operator
+            std::vector<AST::ASTNode> arguments_;//operands
+        public:
+            ApplyNode(AST::ASTNode procedure,std::vector<AST::ASTNode> arguments):procedure_(std::move(procedure)),arguments_(std::move(arguments)){}
+            //求值并返回
+            //若此过程/函数处于尾位置，返回tailcall
+            EvalResult eval(Env& environment,bool tail_position) const override{
+            //先求operator，再从左到右求各个操作数，最后调用
+            //如果这个调用处在尾位置，就不在这里真正调用，返回TailCall
+                const Datum procedure=evaluate(*procedure_.get(),environment,false);//过程/函数
+                const size_t count=arguments_.size();//参数个数
+                //实参少的时候直接用栈上的数组，避免每次调用都分配一个vector
+                //超过4个，就把所有参数（包括前4个）都放到vector里
+                Datum inline_arguments[4];//不多于4个参数时存在这里
+                std::vector<Datum> heap_arguments;//多于4个参数时存在这里
+                const Datum* data=inline_arguments;//存参数的原生数组/vector的首地址
                 if(count>4){
-                    heap_arguments[i]=evaluate(*arguments_[i].get(),environment,false);
+                    heap_arguments.resize(count);
+                    data=heap_arguments.data();
                 }
-                else{
-                    inline_arguments[i]=evaluate(*arguments_[i].get(),environment,false);
+                for(size_t i=0;i<count;++i){
+                    if(count>4){
+                        heap_arguments[i]=evaluate(*arguments_[i].get(),environment,false);
+                    }
+                    else{
+                        inline_arguments[i]=evaluate(*arguments_[i].get(),environment,false);
+                    }
                 }
+                const Arguments arguments{data,count};
+                if(tail_position){
+                    //如果是尾调用，要返回tailcall和所有实参
+                    //这里必须复制一份实参std::vector<Datum>(arguments.begin(),arguments.end())
+                    //因为如果直接传arguments的话，return后它指向的对象生命周期结束，tail_call就错误了
+                    //所以创建了一个新的vector<Datum>
+                    return EvalResult::tail_call(procedure,std::vector<Datum>(arguments.begin(),arguments.end()),environment.shared_from_this());
+                }
+                return EvalResult(Evaluator::apply(procedure,arguments,environment));
             }
-            const Arguments arguments{data,count};
-            if(tail_position){
-                //尾调用要把实参交给上层，这里得复制一份自己持有
-                return EvalResult::tail_call(procedure,std::vector<Datum>(arguments.begin(),arguments.end()),environment.shared_from_this());
-            }
-            return EvalResult(Evaluator::apply(procedure,arguments,environment));
-        }
     };
 }
-
 namespace Analyzer{
     namespace{
-        //在全局帧里查名字，用来判断顶层定义是否重名
+        //在全局查名字，判断name是否被重定义（相当于判断name是否已存在）
         bool global_has(const Frame::CompileEnv& environment,const std::string& name){
             const Frame::CompileEnv* root=&environment;
             while(root->parent){
+                //循环走到全局
                 root=root->parent;
             }
             return std::find(root->local_vars.begin(),root->local_vars.end(),name)!=root->local_vars.end();
         }
-
-        //(define x  e) 和 (define (f x) body ...) 都走这里
-        //后者先改写成 (define f (lambda (x) body ...))，后面就只剩一种情况。
-        //检查顺序是有意的：先确认在顶层、再看形状、再查重名，最后才占槽位；
-        //重名检查必须排在add之前，否则自己刚加的名字会把自己判成重复
+        //改写：(define (f x) body ...) → (define f (lambda (x) body ...))并返回节点
         AST::ASTNode analyze_define(const std::vector<Datum>& items,Frame::CompileEnv& environment){
+        //检查顺序：确认在顶层、确认不缺少参数、查重定义
+        //均通过，才分配槽位
+        //注意：查重定义必须在分配槽位之前。如果先分配槽位，那么查重定义时一定为报错
             if(!environment.is_global()){
                 bad("define is only allowed at the top level");
             }
             if(items.size()<3){
                 bad("define needs a name and a value");
             }
-
             std::string name;
             Datum value_datum=make_nil();
             if(items[1].getType()==Datum_Type::D_Symbol){
+                //输入为：define <symbol> ...
+                //检查参数数量，=3就按格式存下来，否则报错
                 if(items.size()!=3){
                     bad("(define name value) takes exactly two operands");
                 }
@@ -240,6 +240,9 @@ namespace Analyzer{
                 value_datum=items[2];
             }
             else if(items[1].getType()==Datum_Type::D_Pair){
+                //输入为：define pair<a,b> ...
+                //检查：a必须为<symbol>，否则报错退出
+                //改写define pair<a,b> ... → define a (lambda b ...) → define a pair<lambda,pair<b,...>>
                 const Datum target=items[1];
                 if(car_of(target).getType()!=Datum_Type::D_Symbol){
                     bad("define: the procedure name must be a symbol");
@@ -254,15 +257,15 @@ namespace Analyzer{
                 value_datum=make_list(lambda_items);
             }
             else{
+                //其余形式均非法，报错退出
                 bad("define: invalid definition target");
             }
-
+            //重定义不允许，报错退出
             if(global_has(environment,name)){
                 throw SchemeException::Double_Definition("duplicate definition: "+name);
             }
-
-            //先占位再分析初始化式，这样 (define (f n) (f ...)) 的函数体里能解析到f；
-            //初始化式分析失败就把占位撤掉，保证槽位号不乱
+            //截至这里，所有合法形式均统一存入：name(函数名)和value_datum(函数体)
+            //先分配槽位，然后初始化分析，分析成功就存为节点；分析失败就撤销槽位
             const std::pair<int,int> slot=environment.add(name);
             try{
                 AST::ASTNode value=analyze(value_datum,environment);
@@ -273,40 +276,48 @@ namespace Analyzer{
                 throw;
             }
         }
-
-        //(lambda formals body ...)
-        //formals有三种形状：固定参数表 (x y)、带rest的点对 (x . rest)、纯rest args。
-        //点对走while沿cdr扫，扫到符号就是rest参数，扫到空表就是纯固定参数，
-        //扫到别的东西（数字、字符串）说明参数表本身写坏了。
-        //重名参数在这里就拒绝；分析函数体时开一个子环境，参数按顺序占槽位
+        //解析(lambda formals body ...)并返回节点
         AST::ASTNode analyze_lambda(const std::vector<Datum>& items,Frame::CompileEnv& environment){
+        //formals有三种
+        //- ()、(x)、(x y)、(x y z)、(a b c d)等
+        //- (x . rest)、(x y . rest)、(x y z . rest)等
+        //- rest/args
+            //先检查参数个数
             if(items.size()<3){
                 bad("lambda needs a parameter list and at least one body expression");
             }
-
             const Datum formals=items[1];
-            std::vector<std::string> parameters;
-            std::optional<std::string> rest;
-            std::unordered_set<std::string> seen;
-
+            std::vector<std::string> parameters;//参数
+            std::optional<std::string> rest;//formals有rest/args就存在(但仍可能为空)，否则为nullopt
+            std::unordered_set<std::string> seen;//记录扫过的名字，检查重名
+            //注意：rest和(x)的区别在于前者是symbol，后者是pair<x,nil>
+            //因此如果formals类型为symbol，说明一定是第三种，直接给rest
             if(formals.getType()==Datum_Type::D_Symbol){
                 rest=symbol_text(formals);
             }
+            //若formals类型为pair或nil，就是前两种
+            //沿cdr扫，扫到symbol类型就是第二种，扫到空表就是第一种，扫到别的东西就报错退出
+            //边扫边检查，有变量名类型不是symbol或有重名则报错退出
             else if(formals.getType()==Datum_Type::D_Pair||formals.getType()==Datum_Type::D_NIL){
                 Datum current=formals;
                 while(current.getType()==Datum_Type::D_Pair){
                     const Datum parameter=car_of(current);
+                    //检查名字类型为symbol
                     if(parameter.getType()!=Datum_Type::D_Symbol){
                         bad("lambda: a parameter must be a symbol");
                     }
                     const std::string name=symbol_text(parameter);
+                    //insert返回pair<it指向它的迭代器,bool是否本就存在>
                     if(!seen.insert(name).second){
+                        //second=false说明重名，报错退出
                         bad("lambda: duplicate parameter "+name);
                     }
+                    //检查通过，进入cdr准备扫下一层
                     parameters.push_back(name);
                     current=cdr_of(current);
                 }
                 if(current.getType()==Datum_Type::D_Symbol){
+                    //那就是rest，只要不重名就记录
                     const std::string name=symbol_text(current);
                     if(!seen.insert(name).second){
                         bad("lambda: duplicate rest parameter "+name);
@@ -314,15 +325,16 @@ namespace Analyzer{
                     rest=name;
                 }
                 else if(!is_nil(current)){
+                    //最后一个元素不是symbol就必须是nil，否则报错退出
                     bad("lambda: malformed parameter list");
                 }
             }
+            //若formals类型为其它，一定错，报错退出
             else{
                 bad("lambda: malformed parameter list");
             }
-
-            //子环境里参数按声明顺序占槽位，rest排在最后；
-            //运行时ClosureProcedure::apply也按同样顺序add，下标才能对上
+            //子环境里，参数按声明顺序占槽位，rest排在最后
+            //运行时ClosureProcedure::apply也按同样顺序add，保证能够对应
             Frame::CompileEnv child(&environment,{});
             for(const auto& parameter:parameters){
                 child.add(parameter);
@@ -330,20 +342,19 @@ namespace Analyzer{
             if(rest){
                 child.add(*rest);
             }
-
-            std::vector<AST::ASTNode> body;
+            std::vector<AST::ASTNode> body;//函数体/过程体
+            //提前开好位置
             body.reserve(items.size()-2);
             for(size_t i=2;i<items.size();++i){
                 body.push_back(analyze(items[i],child));
             }
             return AST::ASTNode(new LambdaNode(std::move(parameters),std::move(rest),std::move(body)));
         }
-
-        //原子datum的分析：能当字面量的直接包起来，符号就解析成变量引用。
-        //未绑定的变量在分析阶段就报错，而不是拖到求值时才炸：
-        //这样 (lambda (x) undefined-name) 一被定义就会失败，错误位置更准。
-        //过程、Void这些类型不会出现在源码里，真出现了说明datum构造错了
+        //将datum变成节点并返回
         AST::ASTNode analyze_atom(const Datum& datum,Frame::CompileEnv& environment){
+        //非symbol类型的datum直接包装并返回
+        //symbol → 绑定其槽位并返回
+        //槽位不存在的变量直接报错退出
             switch(datum.getType()){
                 case Datum_Type::D_Boolean:
                 case Datum_Type::D_Integer:
@@ -357,40 +368,43 @@ namespace Analyzer{
                     const std::string& name=symbol_text(datum);
                     const std::pair<int,int> address=environment.resolve(name);
                     if(address.first<0){
+                        //address={-1,-1}，表示变量不存在，报错退出
                         bad("unbound variable: "+name);
                     }
                     return AST::ASTNode(new VariableNode(name,address.first,address.second));
                 }
                 default:{
+                    //其他类型不能出现，出现说明结构非法，报错退出
                     bad("this datum cannot be used as an expression");
                 }
             }
         }
     }
-
-    //分析入口：datum进来，AST出去
-    //pair先看头是不是特殊形式关键字，不是就按过程调用处理；
-    //quote里的内容原样当字面量，不往下分析。
-    //注意"头是符号但不是关键字"也走调用这条路：没有接入Expander时，
-    //(let ((x 1)) x) 会被当成调用名为let的过程，于是报"未绑定变量let"，
-    //这正是ANALYZER模式期望的行为
+    //将datum变成AST返回
     AST::ASTNode analyze(const Datum_Utility::Datum& datum,Frame::CompileEnv& environment){
+        //非pair类型，直接调用analyze_atom
         if(datum.getType()!=Datum_Type::D_Pair){
             return analyze_atom(datum,environment);
         }
-
+        //pair类型，根据第一个元素决定如何处理
         const Datum head=car_of(datum);
         if(head.getType()==Datum_Type::D_Symbol){
+            //先检查格式（如果有要求的话）：参数、类型等
+            //然后返回对应类型的节点
             const std::string& keyword=symbol_text(head);
-
             if(keyword=="quote"){
+                //格式：quote sth
+                //返回字面量节点
                 const std::vector<Datum> items=require_list(datum,"quote");
                 if(items.size()!=2){
+                    
                     bad("quote takes exactly one datum");
                 }
                 return AST::ASTNode(new LiteralNode(items[1]));
             }
             if(keyword=="if"){
+                //格式：if test consequent (可有可无)alternative
+                //返回if节点
                 const std::vector<Datum> items=require_list(datum,"if");
                 if(items.size()!=3&&items.size()!=4){
                     bad("if takes a test, a consequent and an optional alternative");
@@ -404,6 +418,8 @@ namespace Analyzer{
                 return AST::ASTNode(new IfNode(std::move(test),std::move(consequent),std::move(alternative)));
             }
             if(keyword=="begin"){
+                //格式：begin sth ...
+                //返回begin节点
                 const std::vector<Datum> items=require_list(datum,"begin");
                 if(items.size()<2){
                     bad("begin needs at least one expression");
@@ -416,9 +432,12 @@ namespace Analyzer{
                 return AST::ASTNode(new BeginNode(std::move(body)));
             }
             if(keyword=="define"){
+                //调用现成的函数处理
                 return analyze_define(require_list(datum,"define"),environment);
             }
             if(keyword=="set!"){
+                //set! <symbol> newvalue
+                //返回set节点
                 const std::vector<Datum> items=require_list(datum,"set!");
                 if(items.size()!=3){
                     bad("set! takes a variable and a value");
@@ -434,18 +453,20 @@ namespace Analyzer{
                 return AST::ASTNode(new SetNode(name,address.first,address.second,analyze(items[2],environment)));
             }
             if(keyword=="lambda"){
+                //调用现成函数处理
                 return analyze_lambda(require_list(datum,"lambda"),environment);
             }
         }
-
-        //剩下的都是过程调用，头也可以是任意表达式，例如 ((if #t + -) 3 4)
-        const std::vector<Datum> items=require_list(datum,"application");
-        AST::ASTNode procedure=analyze(items[0],environment);
-        std::vector<AST::ASTNode> arguments;
+        //剩下pair都当作过程调用来处理，头可以是任意表达式
+        //格式：<函数> <参数>
+        const std::vector<Datum> items=require_list(datum,"application");//将datum(pair) → vector<datum>
+        AST::ASTNode procedure=analyze(items[0],environment);//<函数>
+        std::vector<AST::ASTNode> arguments;//<参数>
         arguments.reserve(items.size()-1);
         for(size_t i=1;i<items.size();++i){
             arguments.push_back(analyze(items[i],environment));
         }
+        //返回过程调用节点
         return AST::ASTNode(new ApplyNode(std::move(procedure),std::move(arguments)));
     }
 }
