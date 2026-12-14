@@ -116,6 +116,11 @@ namespace{
             DefineNode(std::string name,int index,AST::ASTNode value):name_(std::move(name)),index_(index),value_(std::move(value)){}
             //执行定义过程，并返回void
             EvalResult eval(Env& environment,bool) const override{
+                //顶层begin中途出错时，后面没执行到的define已在分析期占了槽位，
+                //运行时先把缺失的槽位补成void，避免后续define全部错位
+                while((int)environment.size()<index_){
+                    environment.add(make_void());
+                }
                 //变量数量不一致则报错
                 if((int)environment.size()!=index_){
                     throw SchemeException::Evaluator_Error("global environment is out of sync while defining "+name_);
