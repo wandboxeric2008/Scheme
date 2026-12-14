@@ -368,9 +368,11 @@ namespace Analyzer{
                 case Datum_Type::D_Integer:
                 case Datum_Type::D_Rational:
                 case Datum_Type::D_Character:
-                case Datum_Type::D_String:
-                case Datum_Type::D_NIL:{
+                case Datum_Type::D_String:{
                     return AST::ASTNode(new LiteralNode(datum));
+                }
+                case Datum_Type::D_NIL:{
+                    bad("nil literal is not an expression");
                 }
                 case Datum_Type::D_Symbol:{
                     const std::string& name=symbol_text(datum);

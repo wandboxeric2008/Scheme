@@ -6,6 +6,7 @@
 #include<stdexcept>
 #include<string>
 #include<vector>
+#include<numeric>
 
 namespace Lexer{
     //判断symbol_的token类型是否为symbol
@@ -114,30 +115,7 @@ namespace Lexer{
                 }
             }
             if(!notrational){
-                position++,radix=10;
-                if(sizeofnumber-1>=position+2&&number[position]=='#'){
-                    switch(number[position+1]){
-                        case 'b':{
-                            radix=2;
-                            break;
-                        }
-                        case 'o':{
-                            radix=8;
-                            break;
-                        }
-                        case 'd':{
-                            break;
-                        }
-                        case 'x':{
-                            radix=16;
-                            break;
-                        }
-                        default:{
-                            return std::nullopt;
-                        }
-                    }
-                    position+=2;
-                }
+                position++;
                 if(position==sizeofnumber){
                     return std::nullopt;
                 }
@@ -157,6 +135,9 @@ namespace Lexer{
                 if(value2==0){
                     return std::nullopt;
                 }
+                //构造分数返回前先约分
+                const int g=std::gcd(value,value2);
+                value/=g,value2/=g;
                 return std::pair{signiture?(int)value:(int)(-value),(int)value2};
             }
             position++;

@@ -7,7 +7,7 @@
 #include <optional>
 #include <string>
 
-namespace {
+namespace{
     using namespace Datum_Utility;
     //跳过最前的空格和注释，返回true
     //读到末尾则返回false
