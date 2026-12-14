@@ -135,9 +135,12 @@ namespace Lexer{
                 if(value2==0){
                     return std::nullopt;
                 }
-                //构造分数返回前先约分
+                //构造分数返回前先约分，约分后检查是否变成了整数
                 const int g=std::gcd(value,value2);
                 value/=g,value2/=g;
+                if(value2==1){
+                    return signiture?(int)value:(int)(-value);
+                }
                 return std::pair{signiture?(int)value:(int)(-value),(int)value2};
             }
             position++;
