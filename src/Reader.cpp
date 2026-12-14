@@ -197,7 +197,6 @@ namespace Reader{
         //[[noreturn]]告诉编译器这里一定抛异常，后面的分支就不用写return
         [[noreturn]] void fail(const std::string& message){
             throw SchemeException::Reader_Error(message);
-            return;
         }
         //从首字符char开始，沿字符串流stream一直读到分隔符或EOF，返回完整的token
         std::string read_token(CharStream& stream,char first){
