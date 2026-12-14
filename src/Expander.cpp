@@ -152,6 +152,9 @@ namespace Expander{
                 }
                 if(!okay){
                     //无法连续肯定不行，直接下一轮
+                    if(count==0){
+                        break;
+                    }
                     continue;
                 }
                 //走到这里，说明能够连续吃掉count个元素，并且绑定关系存入了iterations
@@ -171,6 +174,9 @@ namespace Expander{
                 for(const auto& name:repeated_variables){
                     //已经绑定或刚刚绑定都行，下一个
                     if(base.count(name)||fresh.count(name)){
+                        if(count==0){
+                            break;
+                        }
                         continue;
                     }
 
@@ -188,6 +194,9 @@ namespace Expander{
                         const auto found=iteration.find(name);
                         //没有就跳过
                         if(found==iteration.end()){
+                            if(count==0){
+                                break;
+                            }
                             continue;
                         }
                         //有就追加一个绑定值
@@ -203,6 +212,9 @@ namespace Expander{
                     return true;
                 }
                 //若匹配失败，继续尝试下一个count
+                if(count==0){
+                    break;
+                }
             }
             //全部匹配失败，说明无法匹配
             return false;
