@@ -2,12 +2,10 @@
 #include "Evaluator.h"
 #include "Expander.h"
 #include "Reader.h"
-#include "DatumUtil.h"
 #include <cctype>
 #include <iostream>
 #include <optional>
 #include <string>
-#include <vector>
 
 namespace{
     using namespace Datum_Utility;
@@ -40,30 +38,6 @@ namespace{
     //输出"ERROR\n"
     void write_error(){
         std::cout<<"ERROR\n";
-    }
-    //【dsh】顶层 begin 拆成若干顶层形式（R5RS 顶层 begin 语义），返回 true 表示已拆分
-    //【dsh】只拆 proper list 且至少有一个子式的 begin；点对 begin、空 begin 留给 Analyzer 报错
-    bool splice_begin(const Datum& datum,std::vector<Datum>& out){
-        if(!is_pair(datum)){
-            return false;
-        }
-        const Datum head=car_of(datum);
-        if(!is_symbol(head)||symbol_text(head)!="begin"){
-            return false;
-        }
-        std::vector<Datum> items;
-        if(!list_to_vector(datum,items)){
-            return false;
-        }
-        if(items.size()<2){
-            return false;
-        }
-        for(size_t i=1;i<items.size();++i){
-            if(!splice_begin(items[i],out)){
-                out.push_back(items[i]);
-            }
-        }
-        return true;
     }
     //从输入流中读出Datum并打印出来
     //若没有读到任何表达式，或读取过程中发生异常，就输出错误信息
@@ -133,24 +107,11 @@ namespace{
                         expander.register_aliases(compile_environment);
                         expression=*expanded;
                     }
-                    //【dsh】顶层 begin 拆成多个顶层形式，逐个分析、求值、输出（R5RS 顶层 begin 语义）
-                    std::vector<Datum> forms;
-                    if(!splice_begin(expression,forms)){
-                        forms.push_back(expression);
-                    }
-                    for(const Datum& form:forms){
-                        try{
-                            const auto ast=Analyzer::analyze(form,compile_environment);
-                            const auto value=Evaluator::evaluate(*ast.get(),*environment,true);
-                            if(value.getType()!=Datum_Type::D_Void){
-                                value.base->write(std::cout);
-                                std::cout<<'\n';
-                            }
-                        }
-                        catch(const std::exception&){
-                            //【dsh】每个拆出的顶层形式独立处理，出错输出 ERROR 后继续
-                            write_error();
-                        }
+                    const auto ast=Analyzer::analyze(expression,compile_environment);
+                    const auto value=Evaluator::evaluate(*ast.get(),*environment,true);
+                    if(value.getType()!=Datum_Type::D_Void){
+                        value.base->write(std::cout);
+                        std::cout<<'\n';
                     }
                 }
                 catch(const std::exception&){
