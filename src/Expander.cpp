@@ -130,7 +130,7 @@ namespace Expander{
             const size_t maximum=form.elements_.size()-position;
             //注意：scheme中"..."的意思是前面的元素可以重复若干次（包括0次）
             //因此count要从maximum+1到0要遍历一遍
-                for(size_t count=maximum;count>=0;count--){
+                for(__int128_t count=maximum;count>=0;count--){
                 //代表已经匹配的模式变量的封装
                 Bindings base=bindings;//每次都要从bindings这个名单开始，这样弄完不会留痕影响下一轮绑定
                 std::vector<Bindings> iterations;//记录绑定表
@@ -519,7 +519,8 @@ namespace Expander{
         //(let ((x value) ...) body ...) → ((lambda (x ...) body ...) value ...)
         //改写let并返回结果
         Datum expand_let(Context& context,const Datum& datum){
-            
+            (void)context;
+
             //(let binding body)：pair → vector
 
             const Sequence form=split_sequence(datum);//输入（vector形式）
@@ -573,6 +574,7 @@ namespace Expander{
         Datum expand_letrec(Context& context,const Datum& datum){
         //先根据变量名占位，再依次赋值，这样后面的可以使用前面的初始化
         //占位初值是#f，因此即使未初始化的变量也不会报错
+            (void)context;
             const Sequence form=split_sequence(datum);//输入(vector形式)
             //检查参数个数
             //【dsh】外层必须是 proper list：(letrec () 42 . foo) 这类点对会把尾部静默丢掉，必须先拒绝
@@ -709,6 +711,7 @@ namespace Expander{
         //(and) → #t
         //注意：它只展开第一个test，且不会自己递归，这个问题在expand_form中解决
         Datum expand_and(Context& context,const Datum& datum){
+            (void)context;
             const Sequence form=split_sequence(datum);
             //【dsh】外层必须是 proper list：(and #t . #f) 会把 . #f 静默丢掉，必须先拒绝
             if(form.dotted_){
