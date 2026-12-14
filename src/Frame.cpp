@@ -96,7 +96,11 @@ namespace Frame{
         if(index<0||(size_t)index>=environment->size_){
             throw SchemeException::Evaluator_Error("unbound variable: no such slot");
         }
-        return ((size_t)index<inline_capacity)?(environment->inline_values_[index]):(environment->extra_values_[(size_t)index-inline_capacity]);
+        const auto& value=(size_t)index<inline_capacity?environment->inline_values_[index]:environment->extra_values_[(size_t)index-inline_capacity];
+        if(!value.base){
+            throw SchemeException::Evaluator_Error("unbound variable: failed definition");
+        }
+        return value;
     }
     //存入词法地址和变量值（相对于本层的depth）
     void Env::set(int depth,int index,Datum_Utility::Datum value){
@@ -113,8 +117,26 @@ namespace Frame{
         if(index<0||(size_t)index>=environment->size_){
             throw SchemeException::Evaluator_Error("set!: no such binding");
         }
-        (((size_t)index<inline_capacity)?(environment->inline_values_[index]):(environment->extra_values_[(size_t)index-inline_capacity]))=std::move(value);
+        auto& slot=(size_t)index<inline_capacity?environment->inline_values_[index]:environment->extra_values_[(size_t)index-inline_capacity];
+        if(!slot.base){
+            throw SchemeException::Evaluator_Error("set!: failed definition");
+        }
+        slot=std::move(value);
         return;
+    }
+    void Env::recover_global_names(CompileEnv& names) const{
+        // begin 中尚未执行的 define 只有编译期名字，没有运行时槽位。
+        while(names.local_vars.size()>size_){
+            names.remove_last();
+        }
+        // 初始化本身失败时，槽位已分配。只取消名字，不复用可能被闭包捕获的地址。
+        // 合法 Void 的 base 非空，因此不会误删正常返回 Void 的定义。
+        if(size_ && names.local_vars.size()==size_){
+            const auto& last=size_<=inline_capacity?inline_values_[size_-1]:extra_values_.back();
+            if(!last.base){
+                names.local_vars.back().clear();
+            }
+        }
     }
     //在当前帧追加一个变量需要绑定的值
     void Env::add(Datum_Utility::Datum value){

@@ -46,7 +46,7 @@ namespace Lexer{
     }
     //判断ch是否为token的分隔符
     bool CharSets::is_delimiter(char ch){
-        return ch==' '||ch=='\n'||ch=='\t'||ch=='\r'||ch=='('||ch==')'||ch=='"'||ch==';';
+        return (ch==' '||ch=='\n'||ch=='\t'||ch=='\r'||ch=='\v'||ch=='\f'||ch=='('||ch==')'||ch=='"'||ch==';');
     }
     //判断ch是否为radix进制的一位
     bool digit_check(size_t radix,char ch){

@@ -109,6 +109,7 @@ int main(){
             }
         }
         catch(const std::exception& error){
+            environment->recover_global_names(compile_environment);
             report(error);
         }
     }

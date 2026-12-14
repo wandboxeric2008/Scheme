@@ -295,63 +295,78 @@ namespace Evaluator{
         });
         //【dsh】五个比较过程按 R5RS 要求至少两个参数：单参数没有可比较的对象，直接报错
         //相等：相邻两个逐个比，任意一对不等就是#f
-        install("=",[](const Arguments& arguments)->Datum{
+                install("=",[](const Arguments& arguments)->Datum{
             expect_at_least(arguments,2,"=");
-            bool result=true;
+            bool matches=true;
+            Fraction previous=to_fraction(arguments[0],"=");
             for(size_t i=1;i<arguments.size();i++){
-                if(compare(to_fraction(arguments[i-1],"="),to_fraction(arguments[i],"="))!=0){
-                    result=false;
+                const Fraction current=to_fraction(arguments[i],"=");
+                if(compare(previous,current)!=0){
+                    matches=false;
                 }
+                previous=current;
             }
-            return make_boolean(result);
+            return make_boolean(matches);
         });
         //【dsh】同上：至少两个参数
         //小于：从左到右严格单增
         install("<",[](const Arguments& arguments)->Datum{
             expect_at_least(arguments,2,"<");
-            bool result=true;
+            bool matches=true;
+            Fraction previous=to_fraction(arguments[0],"<");
             for(size_t i=1;i<arguments.size();i++){
-                if(compare(to_fraction(arguments[i-1],"<"),to_fraction(arguments[i],"<"))>=0){
-                    result=false;
+                const Fraction current=to_fraction(arguments[i],"<");
+                if(compare(previous,current)>=0){
+                    matches=false;
                 }
+                previous=current;
             }
-            return make_boolean(result);
+            return make_boolean(matches);
         });
         //【dsh】同上：至少两个参数
         //大于：从左到右严格单减
         install(">",[](const Arguments& arguments)->Datum{
             expect_at_least(arguments,2,">");
-            bool result=true;
+            bool matches=true;
+            Fraction previous=to_fraction(arguments[0],">");
             for(size_t i=1;i<arguments.size();i++){
-                if(compare(to_fraction(arguments[i-1],">"),to_fraction(arguments[i],">"))<=0){
-                    result=false;
+                const Fraction current=to_fraction(arguments[i],">");
+                if(compare(previous,current)<=0){
+                    matches=false;
                 }
+                previous=current;
             }
-            return make_boolean(result);
+            return make_boolean(matches);
         });
         //【dsh】同上：至少两个参数
         //小于等于：从左到右单调不减
         install("<=",[](const Arguments& arguments)->Datum{
             expect_at_least(arguments,2,"<=");
-            bool result=true;
+            bool matches=true;
+            Fraction previous=to_fraction(arguments[0],"<=");
             for(size_t i=1;i<arguments.size();i++){
-                if(compare(to_fraction(arguments[i-1],"<="),to_fraction(arguments[i],"<="))>0){
-                    result=false;
+                const Fraction current=to_fraction(arguments[i],"<=");
+                if(compare(previous,current)>0){
+                    matches=false;
                 }
+                previous=current;
             }
-            return make_boolean(result);
+            return make_boolean(matches);
         });
         //【dsh】同上：至少两个参数
         //大于等于：从左到右单调不增
         install(">=",[](const Arguments& arguments)->Datum{
             expect_at_least(arguments,2,">=");
-            bool result=true;
+            bool matches=true;
+            Fraction previous=to_fraction(arguments[0],">=");
             for(size_t i=1;i<arguments.size();i++){
-                if(compare(to_fraction(arguments[i-1],">="),to_fraction(arguments[i],">="))<0){
-                    result=false;
+                const Fraction current=to_fraction(arguments[i],">=");
+                if(compare(previous,current)<0){
+                    matches=false;
                 }
+                previous=current;
             }
-            return make_boolean(result);
+            return make_boolean(matches);
         });
         //cons：第二个参数不必是列表
         install("cons",[](const Arguments& arguments)->Datum{

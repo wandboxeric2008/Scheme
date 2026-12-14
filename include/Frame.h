@@ -44,6 +44,7 @@ namespace Frame{
         Datum_Utility::Datum get(int depth,int index) const;
         void set(int depth,int index,Datum_Utility::Datum);
         void add(Datum_Utility::Datum);
+        void recover_global_names(CompileEnv&) const;
 
         //返回变量数量
         [[nodiscard]]std::size_t size() const{

@@ -116,20 +116,20 @@ namespace{
             DefineNode(std::string name,int index,AST::ASTNode value):name_(std::move(name)),index_(index),value_(std::move(value)){}
             //执行定义过程，并返回void
             EvalResult eval(Env& environment,bool) const override{
-                //顶层begin中途出错时，后面没执行到的define已在分析期占了槽位，
-                //运行时先把缺失的槽位补成void，避免后续define全部错位
-                while((int)environment.size()<index_){
-                    environment.add(make_void());
-                }
                 //变量数量不一致则报错
                 if((int)environment.size()!=index_){
                     throw SchemeException::Evaluator_Error("global environment is out of sync while defining "+name_);
                 }
-                //先占位再求值，因为初始化式中可能递归引用自己
-                //而且万一求值异常，槽位也已创建，不会错位造成事故
+                // 初始化期间允许闭包捕获本帧。失败后保留无效槽位，防止逃逸闭包误读将来的定义。
                 environment.add(make_void());
-                const Datum value=evaluate(*value_.get(),environment,false);
-                environment.set(0,index_,value);
+                try{
+                    const Datum value=evaluate(*value_.get(),environment,false);
+                    environment.set(0,index_,value);
+                }
+                catch(...){
+                    environment.set(0,index_,Datum{});
+                    throw;
+                }
                 return EvalResult(make_void());
             }
     };
@@ -493,12 +493,12 @@ namespace Analyzer{
     }
     //【dsh】公共入口：每个顶层 datum 都从 top_level=true 开始分析
     AST::ASTNode analyze(const Datum_Utility::Datum& datum,Frame::CompileEnv& environment){
+        // A failed top-level begin never runs. Discard all names it reserved.
         const auto before=environment.local_vars.size();
         try{
             return analyze_form(datum,environment,true);
         }
         catch(...){
-            //保证一条顶层表达式分析失败时，撤销此次分析产生的所有新绑定
             environment.local_vars.resize(before);
             throw;
         }

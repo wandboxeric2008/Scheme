@@ -115,6 +115,7 @@ namespace{
                     }
                 }
                 catch(const std::exception&){
+                    environment->recover_global_names(compile_environment);
                     write_error();
                 }
             }

@@ -128,87 +128,44 @@ namespace Expander{
             }
             //若下一个pattern元素为"..."，先贪心再回溯
             const size_t maximum=form.elements_.size()-position;
-            //注意：scheme中"..."的意思是前面的元素可以重复若干次（包括0次）
-            //因此count要从maximum+1到0要遍历一遍
-                for(__int128_t count=maximum;count>=0;count--){
-                //代表已经匹配的模式变量的封装
-                Bindings base=bindings;//每次都要从bindings这个名单开始，这样弄完不会留痕影响下一轮绑定
-                std::vector<Bindings> iterations;//记录绑定表
-                iterations.reserve(count);//提前留好空间，避免后续不断扩容
+            std::set<std::string> names;
+            collect_names(pattern.elements_[index],variables,names);
+            // 每种长度单独试配。已经捕获的序列需要长度和各项都相等。
+            for(size_t count=maximum;;--count){
+                Bindings candidate=bindings;
                 bool okay=true;
-                for(size_t i=0;i<count;++i){
-                    Bindings one=base;
-                    //后面的form首先得和pattern[index]匹配，才能被"..."吃掉
-                    if(!matches(pattern.elements_[index],form.elements_[position+i],one,variables,literals)){
-                        //有一个不匹配，就无法连续了
+                for(const auto& name:names){
+                    const auto found=bindings.find(name);
+                    if(found==bindings.end()){
+                        candidate[name].sequence_=true;
+                    }
+                    else if(found->second.sequence_ && found->second.items_.size()!=count){
                         okay=false;
                         break;
                     }
-                    //如果能连续匹配，就存入iterations
-                    iterations.push_back(std::move(one));
                 }
-                if(!okay){
-                    //无法连续肯定不行，直接下一轮
-                    if(count==0){
-                        break;
-                    }
-                    continue;
-                }
-                //走到这里，说明能够连续吃掉count个元素，并且绑定关系存入了iterations
-                //找出这次重复新绑定的变量，它们要合成一个序列
-                std::set<std::string> fresh;//相对于bindings，iterations中新增绑定的变量名
-                for(const auto& iteration:iterations){
-                    for(const auto& entry:iteration){
-                        //iteration中出现而base中没有，将变量名加入fresh
-                        if(!base.count(entry.first)){
-                            fresh.insert(entry.first);
+                for(size_t i=0;okay && i<count;++i){
+                    Bindings one;
+                    for(const auto& name:names){
+                        const auto found=bindings.find(name);
+                        if(found!=bindings.end()){
+                            const Binding& previous=found->second;
+                            one.emplace(name,previous.sequence_?previous.items_[i]:previous);
                         }
                     }
-                }
-                //零次重复也要建一个空序列
-                std::set<std::string> repeated_variables;
-                collect_names(pattern.elements_[index],variables,repeated_variables);
-                for(const auto& name:repeated_variables){
-                    //已经绑定或刚刚绑定都行，下一个
-                    if(base.count(name)||fresh.count(name)){
-                        if(count==0){
-                            break;
-                        }
-                        continue;
-                    }
-
-                    //没绑定过，存入base里
-                    
-                    Binding empty;
-                    empty.sequence_=true;//注意：存入的变量一定是一串，只是可能长度为0
-                    base[name]=std::move(empty);
-                }
-                //把每次迭代里同一个变量的绑定按顺序串起来
-                for(const auto& name:fresh){
-                    Binding repeated_binding;
-                    repeated_binding.sequence_=true;//穿起来的一定是sequence，只是长度可能为1
-                    for(const auto& iteration:iterations){
-                        const auto found=iteration.find(name);
-                        //没有就跳过
-                        if(found==iteration.end()){
-                            if(count==0){
-                                break;
+                    okay=matches(pattern.elements_[index],form.elements_[position+i],one,variables,literals);
+                    if(okay){
+                        for(const auto& name:names){
+                            if(!bindings.count(name)){
+                                candidate.at(name).items_.push_back(std::move(one.at(name)));
                             }
-                            continue;
                         }
-                        //有就追加一个绑定值
-                        repeated_binding.items_.push_back(found->second);
                     }
-                    base[name]=std::move(repeated_binding);
-                    //全部合并到base
                 }
-                //更新base，递归
-                if(matches_sequence(pattern,form,index+2,position+count,base,variables,literals)){
-                    //若匹配成功，更新bindings，返回true
-                    bindings=std::move(base);
+                if(okay && matches_sequence(pattern,form,index+2,position+count,candidate,variables,literals)){
+                    bindings=std::move(candidate);
                     return true;
                 }
-                //若匹配失败，继续尝试下一个count
                 if(count==0){
                     break;
                 }
@@ -234,7 +191,12 @@ namespace Expander{
                 }
                 //如果是模式字面量，或者不是模式变量，必须和name一模一样
                 if(literals.count(name)||!variables.count(name)){
-                    return is_named(form,name);
+                    if(!is_symbol(form)){
+                        return false;
+                    }
+                    // Reader 不允许标识符含 #。只在 literal 匹配时忽略外层宏引入的内部后缀。
+                    const auto& id=symbol_text(form);
+                    return id.compare(0,id.find('#'),name)==0;
                 }
                 //就是普通symbol
                 const auto found=bindings.find(name);
@@ -404,6 +366,10 @@ namespace Expander{
                     const Binding* current=&found->second;
                     //顺着indices一层层取到真正的语法片段
                     for(const int index:indices){
+                        // 非重复模式变量在模板的每次重复中取同一个语法片段。
+                        if(!found->second.sequence_){
+                            break;
+                        }
                         //无法进入下一层或index超过下一层的角标的范围，报错退出
                         if(!current->sequence_||index>=(int)current->items_.size()){
                             bad("pattern variable "+name+" is used at the wrong ellipsis depth");
@@ -452,7 +418,7 @@ namespace Expander{
                 const Sequence sequence=split_sequence(templ);
                 //【dsh】(quote data) 特判：data 是数据不是代码，递归时把 rename 关掉；
                 //【dsh】模式变量的替换发生在 symbol 分支更早的位置，不受 rename 影响
-                if(sequence.elements_.size()==2&&is_named(sequence.elements_[0],"quote")){
+                if(!sequence.dotted_&&sequence.elements_.size()==2&&is_named(sequence.elements_[0],"quote")){
                     return make_list({make_symbol("quote"),instantiate(sequence.elements_[1],bindings,variables,indices,renames,aliases,self,defined_macros,counter,depth+1,false)});
                 }
                 std::vector<Datum> result;//存储最终的结果
@@ -518,8 +484,7 @@ namespace Expander{
         }
         //(let ((x value) ...) body ...) → ((lambda (x ...) body ...) value ...)
         //改写let并返回结果
-        Datum expand_let(Context& context,const Datum& datum){
-            (void)context;
+                Datum expand_let(Context& context,const Datum& datum,int depth){
 
             //(let binding body)：pair → vector
 
@@ -559,13 +524,13 @@ namespace Expander{
             lambda.push_back(make_symbol("lambda"));
             lambda.push_back(make_list(names));
             for(size_t i=2;i<form.elements_.size();i++){
-                lambda.push_back(form.elements_[i]);
+                lambda.push_back(expand_form(context,form.elements_[i],depth+1));
             }
             //改写：((lambda (x ...) body ...) value ...)
             std::vector<Datum> call;
             call.push_back(make_list(lambda));
             for(const auto& initializer:initializers){
-                call.push_back(initializer);
+                call.push_back(expand_form(context,initializer,depth+1));
             }
             return make_list(call);
         }
@@ -627,136 +592,76 @@ namespace Expander{
             }
             return make_list(let);
         }
-        Datum make_cond_clause(Context& context,const std::vector<Datum>& clauses);
-        //(cond clause ...)全部展开并返回
-        Datum expand_cond(Context& context,const Datum& datum){
+        // 等价于单绑定 let，参数和过程体已经展开过。
+        Datum bind_once(const Datum& name,const Datum& value,const Datum& body){
+            const Datum lambda=make_list({make_symbol("lambda"),make_list({name}),body});
+            return make_list({lambda,value});
+        }
+        // 每个子表达式只展开一次。已构造的后续分支不再递归送回展开器。
+        Datum expand_cond(Context& context,const Datum& datum,int depth){
             const Sequence form=split_sequence(datum);
-            //【dsh】外层必须是 proper list：(cond . foo) 会被静默当成空 cond，必须先拒绝
             if(form.dotted_){
                 bad("cond: expected a proper list");
             }
-            std::vector<Datum> clauses(form.elements_.begin()+1,form.elements_.end());
-            return make_cond_clause(context,clauses);
+            Datum rest=make_list({make_symbol("if"),make_boolean(false),make_boolean(false)});
+            for(size_t i=form.elements_.size();i>1;--i){
+                const Sequence clause=split_sequence(form.elements_[i-1]);
+                const auto& parts=clause.elements_;
+                if(clause.dotted_||parts.empty()){
+                    bad("cond: malformed clause");
+                }
+                const bool otherwise=is_named(parts[0],"else");
+                if(otherwise && (i!=form.elements_.size()||parts.size()==1)){
+                    bad("cond: else must be last and have a body");
+                }
+                const bool arrow=!otherwise && parts.size()>1 && is_named(parts[1],"=>");
+                if(arrow && parts.size()!=3){
+                    bad("cond: => needs exactly one receiver");
+                }
+                if(parts.size()==1||arrow){
+                    const Datum tmp=fresh_name(context,"tmp");
+                    const Datum test=expand_form(context,parts[0],depth+1);
+                    const Datum yes=arrow?expand_form(context,make_list({parts[2],tmp}),depth+1):tmp;
+                    rest=bind_once(tmp,test,make_list({make_symbol("if"),tmp,yes,rest}));
+                    continue;
+                }
+                std::vector<Datum> body{make_symbol("begin")};
+                for(size_t k=1;k<parts.size();++k){
+                    body.push_back(expand_form(context,parts[k],depth+1));
+                }
+                if(otherwise){
+                    rest=make_list(body);
+                }
+                else{
+                    const Datum test=expand_form(context,parts[0],depth+1);
+                    rest=make_list({make_symbol("if"),test,make_list(body),rest});
+                }
+            }
+            return rest;
         }
-        //cond的分支展开
-        Datum make_cond_clause(Context& context,const std::vector<Datum>& clauses){
-        //四种情况
-        //没有分支
-        //else分支（else必须是最后一条，而且至少有一个结果式，否则报错）
-        //test-only分支
-        //=>分支
-        //其余是普通分支
-        //test-only和=>都要保证测试式只求值一次，所以用临时绑定把它接住；
-        //
-        //所有分支都不匹配且没有else时，展开成(if #f #f)，求值得void
-            if(clauses.empty()){
-                return make_list({make_symbol("if"),make_boolean(false),make_boolean(false)});
-            }
-            const Sequence clause=split_sequence(clauses[0]);//第一句clause
-            if(clause.dotted_||clause.elements_.empty()){
-                bad("cond: malformed clause");
-            }
-            const Datum test=clause.elements_[0];
-            std::vector<Datum> remaining;//从第二条claus开始记录
-            remaining.push_back(make_symbol("cond"));
-            for(size_t i=1;i<clauses.size();++i){
-                remaining.push_back(clauses[i]);
-            }
-            const Datum rest=make_list(remaining);//从第二条clause开始记录
-            //(cond (else e ...)) → (begin e ...)，且必须是最后一条，满足条件则返回；否则报错退出
-            if(is_named(test,"else")){
-                if(clauses.size()!=1){
-                    bad("cond: else must be the last clause");
-                }
-                if(clause.elements_.size()<2){
-                    //else后面至少得有一个能计算的东西
-                    bad("cond: else needs at least one expression");
-                }
-                std::vector<Datum> body;
-                body.push_back(make_symbol("begin"));
-                for(size_t i=1;i<clause.elements_.size();++i){
-                    body.push_back(clause.elements_[i]);
-                }
-                return make_list(body);
-            }
-            //(cond (test))，没有结果式，测试为真时返回测试值本身
-            //原理：新建别名，改写成 → let (<别名> (test)) (if <别名> <别名> rest)
-            //这样先将(test)结果赋值给<别名>，避免重复计算test，然后利用if实现：如果test为真就返回test，否则继续后面的clause
-            if(clause.elements_.size()==1){
-                const Datum temporary=fresh_name(context,"tmp");//别名
-                return make_list({make_symbol("let"),make_list({make_list({temporary,test})}),make_list({make_symbol("if"),temporary,temporary,rest})});
-            }
-
-            //(cond (test => proc))
-            //规则：若test为真，把测试值交给proc，计算返回proc；否则跳过此句
-            //原理：和上面那个一样，新建别名，改写成 → let (<别名> (test)) (if <别名> (proc <别名>) rest)
-
-            //检查：符合格式(test => proc)
-            if(clause.elements_.size()==3&&is_named(clause.elements_[1],"=>")){
-                const Datum temporary=fresh_name(context,"tmp");//别名
-                const Datum receiver=clause.elements_[2];
-                return make_list({make_symbol("let"),make_list({make_list({temporary,test})}),make_list({make_symbol("if"),temporary,make_list({receiver,temporary}),rest})});
-            }
-            
-            //普通分支，改写成：(if test (begin e ...) rest)
-            
-            std::vector<Datum> body;
-            body.push_back(make_symbol("begin"));
-            for(size_t i=1;i<clause.elements_.size();++i){
-                body.push_back(clause.elements_[i]);
-            }
-            return make_list({make_symbol("if"),test,make_list(body),rest});
-        }
-        //(and test1 test2 ...) → (if test1 (and test2 ...) #f)
-        //(and) → #t
-        //注意：它只展开第一个test，且不会自己递归，这个问题在expand_form中解决
-        Datum expand_and(Context& context,const Datum& datum){
-            (void)context;
+        // 按区间平分，避免把宽度算作源码的嵌套深度。运行时仍从左到右短路。
+        Datum expand_logic(Context& context,const Datum& datum,bool is_and,int depth){
             const Sequence form=split_sequence(datum);
-            //【dsh】外层必须是 proper list：(and #t . #f) 会把 . #f 静默丢掉，必须先拒绝
             if(form.dotted_){
-                bad("and: expected a proper list");
+                bad("and/or: expected a proper list");
             }
             if(form.elements_.size()==1){
-                //(and) → #t
-                return make_boolean(true);
+                return make_boolean(is_and);
             }
-            if(form.elements_.size()==2){
-                //(and test) → test
-                return form.elements_[1];
-            }
-            //(and test1 test2 ...) → (if test1 (and test2 ...) #f)
-            std::vector<Datum> rest;
-            rest.push_back(make_symbol("and"));
-            for(size_t i=2;i<form.elements_.size();++i){
-                rest.push_back(form.elements_[i]);
-            }
-            return make_list({make_symbol("if"),form.elements_[1],make_list(rest),make_boolean(false)});
-        }
-        //(or test1 test2 ...) → (let (test#1 test1) (if test#1 test#1 (or test2 ...)))，别名避免重复求test1
-        //(or) → #f
-        //注意：它只展开第一个test，且不会自己递归，这个问题在expand_form中解决
-        Datum expand_or(Context& context,const Datum& datum){
-            const Sequence form=split_sequence(datum);
-            //【dsh】外层必须是 proper list：(or #f . 1) 会把 . 1 静默丢掉，必须先拒绝
-            if(form.dotted_){
-                bad("or: expected a proper list");
-            }
-            if(form.elements_.size()==1){
-                return make_boolean(false);
-            }
-            if(form.elements_.size()==2){
-                return form.elements_[1];
-            }
-            std::vector<Datum> rest;
-            rest.push_back(make_symbol("or"));
-            for(size_t i=2;i<form.elements_.size();++i){
-                rest.push_back(form.elements_[i]);
-            }
-            //又是别名避免求值两次
-            //(or test1 test2 ...) → (let (test#1 test1) (if test#1 test#1 (or test2 ...)))
-            const Datum temporary=fresh_name(context,"tmp");
-            return make_list({make_symbol("let"),make_list({make_list({temporary,form.elements_[1]})}),make_list({make_symbol("if"),temporary,temporary,make_list(rest)})});
+            const auto build=[&](auto&& self,size_t first,size_t end)->Datum{
+                if(end-first==1){
+                    return expand_form(context,form.elements_[first],depth+1);
+                }
+                const size_t mid=first+(end-first)/2;
+                const Datum left=self(self,first,mid);
+                const Datum right=self(self,mid,end);
+                if(is_and){
+                    return make_list({make_symbol("if"),left,right,make_boolean(false)});
+                }
+                const Datum tmp=fresh_name(context,"tmp");
+                return bind_once(tmp,left,make_list({make_symbol("if"),tmp,tmp,right}));
+            };
+            return build(build,1,form.elements_.size());
         }
         //把一个datum展开到只剩核心语法并返回（非顶层）
         Datum expand_form(Context& context,const Datum& datum,int depth){
@@ -781,25 +686,19 @@ namespace Expander{
                     //不能动，返回
                     return datum;
                 }
-                if(name=="let"){
+                                if(name=="let"){
                     //调用改写let的函数
-                    return expand_form(context,expand_let(context,datum),depth+1);
+                    return expand_let(context,datum,depth);
                 }
                 if(name=="letrec"){
                     //调用改写letrec的函数
-                    return expand_form(context,expand_letrec(context,datum),depth+1);
+                    return expand_let(context,expand_letrec(context,datum),depth);
                 }
                 if(name=="cond"){
-                    //调用改写cond的函数
-                    return expand_form(context,expand_cond(context,datum),depth+1);
+                    return expand_cond(context,datum,depth);
                 }
-                if(name=="and"){
-                    //调用改写and的函数
-                    return expand_form(context,expand_and(context,datum),depth+1);
-                }
-                if(name=="or"){
-                    //调用改写or的函数
-                    return expand_form(context,expand_or(context,datum),depth+1);
+                if(name=="and"||name=="or"){
+                    return expand_logic(context,datum,name=="and",depth);
                 }
                 if(name=="define-syntax"){
                     //这里为不是顶层，不允许定义宏
