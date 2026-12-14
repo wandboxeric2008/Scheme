@@ -130,7 +130,7 @@ namespace Expander{
             const size_t maximum=form.elements_.size()-position;
             //注意：scheme中"..."的意思是前面的元素可以重复若干次（包括0次）
             //因此count要从maximum+1到0要遍历一遍
-            for(size_t count=maximum+1;count>0;count--){
+            for(size_t count=maximum;count>=0;count--){
                 //代表已经匹配的模式变量的封装
                 Bindings base=bindings;//每次都要从bindings这个名单开始，这样弄完不会留痕影响下一轮绑定
                 std::vector<Bindings> iterations;//记录绑定表
@@ -371,7 +371,7 @@ namespace Expander{
         //defined_macros是当前已经定义的宏表
         //counter是生成唯一内部名字时使用的计数器
         //depth是当前的递归深度，防止递归过深
-        Datum instantiate(const Datum& templ,const Bindings& bindings,const std::set<std::string>& variables,const std::vector<int>& indices,std::map<std::string,std::string>& renames,std::vector<std::pair<std::string,std::string>>& aliases,const std::string& self,const std::unordered_map<std::string,Macro>& defined_macros,long long& counter,int depth){
+        Datum instantiate(const Datum& templ,const Bindings& bindings,const std::set<std::string>& variables,const std::vector<int>& indices,std::map<std::string,std::string>& renames,std::vector<std::pair<std::string,std::string>>& aliases,const std::string& self,const std::unordered_map<std::string,Macro>& defined_macros,long long& counter,int depth,bool rename=true){
         //模板里不是模式变量的标识符会被变成唯一改写名
         //renames保证同一次展开里同一个名字只改一次，所以模板里前后引用能对上
             //防止递归深度过深
@@ -413,6 +413,9 @@ namespace Expander{
                 if(name==self||defined_macros.count(name)){
                     return templ;
                 }
+                if(!rename){
+                    return templ;
+                }
 
                 //其余的symbol统一改写成唯一名，并维护好aliases和renames
                 //这样这些symbol能正常解析，且避免了局部同名的干扰
@@ -433,6 +436,9 @@ namespace Expander{
             //类型为pair
             if(templ.getType()==Datum_Type::D_Pair){
                 const Sequence sequence=split_sequence(templ);
+                if(sequence.elements_.size()==2&&is_named(sequence.elements_[0],"quote")){
+                    return make_list({make_symbol("quote"),instantiate(sequence.elements_[1],bindings,variables,indices,renames,aliases,self,defined_macros,counter,depth+1,false)});
+                }
                 std::vector<Datum> result;//存储最终的结果
                 for(size_t i=0;i<sequence.elements_.size();){
                     if(i+1<sequence.elements_.size()&&is_ellipsis(sequence.elements_[i+1])){
@@ -501,6 +507,9 @@ namespace Expander{
             //(let binding body)：pair → vector
 
             const Sequence form=split_sequence(datum);//输入（vector形式）
+            if(form.dotted_){
+                bad("let: expected a proper list");
+            }
             //检查参数个数
             if(form.elements_.size()<3){
                 bad("let needs bindings and a body");
@@ -549,6 +558,9 @@ namespace Expander{
         //占位初值是#f，因此即使未初始化的变量也不会报错
             const Sequence form=split_sequence(datum);//输入(vector形式)
             //检查参数个数
+            if(form.dotted_){
+                bad("letrec: expected a proper list");
+            }
             if(form.elements_.size()<3){
                 bad("letrec needs bindings and a body");
             }
@@ -596,9 +608,12 @@ namespace Expander{
             return make_list(let);
         }
         Datum make_cond_clause(Context& context,const std::vector<Datum>& clauses);
-        //(cond clause ...) → ()//??????????????????????????????????????
+        //(cond clause ...)全部展开并返回
         Datum expand_cond(Context& context,const Datum& datum){
             const Sequence form=split_sequence(datum);
+            if(form.dotted_){
+                bad("cond: expected a proper list");
+            }
             std::vector<Datum> clauses(form.elements_.begin()+1,form.elements_.end());
             return make_cond_clause(context,clauses);
         }
@@ -676,6 +691,9 @@ namespace Expander{
         //注意：它只展开第一个test，且不会自己递归，这个问题在expand_form中解决
         Datum expand_and(Context& context,const Datum& datum){
             const Sequence form=split_sequence(datum);
+            if(form.dotted_){
+                bad("and: expected a proper list");
+            }
             if(form.elements_.size()==1){
                 //(and) → #t
                 return make_boolean(true);
@@ -697,6 +715,9 @@ namespace Expander{
         //注意：它只展开第一个test，且不会自己递归，这个问题在expand_form中解决
         Datum expand_or(Context& context,const Datum& datum){
             const Sequence form=split_sequence(datum);
+            if(form.dotted_){
+                bad("or: expected a proper list");
+            }
             if(form.elements_.size()==1){
                 return make_boolean(false);
             }

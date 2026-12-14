@@ -56,8 +56,8 @@ namespace{
     //变量与值
     class VariableNode:public AST::ASTNodeBase{
         std::string name_;//变量名
-        int depth_;//先对于当前环境的depth
-        int index_;//先对于当前环境的index
+        int depth_;//相对于当前环境的depth
+        int index_;//相对于当前环境的index
     public:
         VariableNode(std::string name,int depth,int index):name_(std::move(name)),depth_(depth),index_(index){}
         //尝试查找变量的值，找不着就报错退出
@@ -207,6 +207,7 @@ namespace{
     };
 }
 namespace Analyzer{
+    static AST::ASTNode analyze_form(const Datum_Utility::Datum&,Frame::CompileEnv&,bool);
     namespace{
         //在全局查名字，判断name是否被重定义（相当于判断name是否已存在）
         bool global_has(const Frame::CompileEnv& environment,const std::string& name){
@@ -218,11 +219,11 @@ namespace Analyzer{
             return std::find(root->local_vars.begin(),root->local_vars.end(),name)!=root->local_vars.end();
         }
         //改写：(define (f x) body ...) → (define f (lambda (x) body ...))并返回节点
-        AST::ASTNode analyze_define(const std::vector<Datum>& items,Frame::CompileEnv& environment){
+        AST::ASTNode analyze_define(const std::vector<Datum>& items,Frame::CompileEnv& environment,bool top_level){
         //检查顺序：确认在顶层、确认不缺少参数、查重定义
         //均通过，才分配槽位
         //注意：查重定义必须在分配槽位之前。如果先分配槽位，那么查重定义时一定为报错
-            if(!environment.is_global()){
+            if(!top_level){
                 bad("define is only allowed at the top level");
             }
             if(items.size()<3){
@@ -268,7 +269,7 @@ namespace Analyzer{
             //先分配槽位，然后初始化分析，分析成功就存为节点；分析失败就撤销槽位
             const std::pair<int,int> slot=environment.add(name);
             try{
-                AST::ASTNode value=analyze(value_datum,environment);
+                AST::ASTNode value=analyze_form(value_datum,environment,false);
                 return AST::ASTNode(new DefineNode(name,slot.second,std::move(value)));
             }
             catch(...){
@@ -346,7 +347,7 @@ namespace Analyzer{
             //提前开好位置
             body.reserve(items.size()-2);
             for(size_t i=2;i<items.size();++i){
-                body.push_back(analyze(items[i],child));
+                body.push_back(analyze_form(items[i],child,false));
             }
             return AST::ASTNode(new LambdaNode(std::move(parameters),std::move(rest),std::move(body)));
         }
@@ -381,7 +382,7 @@ namespace Analyzer{
         }
     }
     //将datum变成AST返回
-    AST::ASTNode analyze(const Datum_Utility::Datum& datum,Frame::CompileEnv& environment){
+    AST::ASTNode analyze_form(const Datum_Utility::Datum& datum,Frame::CompileEnv& environment,bool top_level){
         //非pair类型，直接调用analyze_atom
         if(datum.getType()!=Datum_Type::D_Pair){
             return analyze_atom(datum,environment);
@@ -409,11 +410,11 @@ namespace Analyzer{
                 if(items.size()!=3&&items.size()!=4){
                     bad("if takes a test, a consequent and an optional alternative");
                 }
-                AST::ASTNode test=analyze(items[1],environment);
-                AST::ASTNode consequent=analyze(items[2],environment);
+                AST::ASTNode test=analyze_form(items[1],environment,false);
+                AST::ASTNode consequent=analyze_form(items[2],environment,false);
                 std::optional<AST::ASTNode> alternative;
                 if(items.size()==4){
-                    alternative=analyze(items[3],environment);
+                    alternative=analyze_form(items[3],environment,false);
                 }
                 return AST::ASTNode(new IfNode(std::move(test),std::move(consequent),std::move(alternative)));
             }
@@ -427,13 +428,13 @@ namespace Analyzer{
                 std::vector<AST::ASTNode> body;
                 body.reserve(items.size()-1);
                 for(size_t i=1;i<items.size();++i){
-                    body.push_back(analyze(items[i],environment));
+                    body.push_back(analyze_form(items[i],environment,top_level));
                 }
                 return AST::ASTNode(new BeginNode(std::move(body)));
             }
             if(keyword=="define"){
                 //调用现成的函数处理
-                return analyze_define(require_list(datum,"define"),environment);
+                return analyze_define(require_list(datum,"define"),environment,top_level);
             }
             if(keyword=="set!"){
                 //set! <symbol> newvalue
@@ -450,7 +451,7 @@ namespace Analyzer{
                 if(address.first<0){
                     bad("set!: unbound variable "+name);
                 }
-                return AST::ASTNode(new SetNode(name,address.first,address.second,analyze(items[2],environment)));
+                return AST::ASTNode(new SetNode(name,address.first,address.second,analyze_form(items[2],environment,false)));
             }
             if(keyword=="lambda"){
                 //调用现成函数处理
@@ -460,13 +461,16 @@ namespace Analyzer{
         //剩下pair都当作过程调用来处理，头可以是任意表达式
         //格式：<函数> <参数>
         const std::vector<Datum> items=require_list(datum,"application");//将datum(pair) → vector<datum>
-        AST::ASTNode procedure=analyze(items[0],environment);//<函数>
+        AST::ASTNode procedure=analyze_form(items[0],environment,false);//<函数>
         std::vector<AST::ASTNode> arguments;//<参数>
         arguments.reserve(items.size()-1);
         for(size_t i=1;i<items.size();++i){
-            arguments.push_back(analyze(items[i],environment));
+            arguments.push_back(analyze_form(items[i],environment,false));
         }
         //返回过程调用节点
         return AST::ASTNode(new ApplyNode(std::move(procedure),std::move(arguments)));
+    }
+    AST::ASTNode analyze(const Datum_Utility::Datum& datum,Frame::CompileEnv& environment){
+        return analyze_form(datum,environment,true);
     }
 }

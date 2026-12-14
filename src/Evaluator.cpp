@@ -13,7 +13,7 @@
 namespace Evaluator{
     namespace{
         //一个数的值(integer/rational)
-        //都转换成分数，负号给分母
+        //都转换成分数，负号给分子
         struct Fraction{
             long long numerator_=0;
             long long denominator_=1;
@@ -209,7 +209,11 @@ namespace Evaluator{
             frame->add(arguments[i]);
         }
         if(rest_parameter){
-            std::vector<Datum> rest(arguments.begin()+(std::ptrdiff_t)parameters.size(),arguments.end());//剩余参数表
+            std::vector<Datum> rest;//剩余参数表
+            rest.reserve(arguments.size()-parameters.size());
+            for(size_t i=parameters.size();i<arguments.size();i++){
+                rest.push_back(arguments[i]);
+            }
             frame->add(make_list(rest));
         }
         for(size_t i=0;i+1<body.size();i++){
@@ -289,8 +293,8 @@ namespace Evaluator{
         });
         //相等：相邻两个逐个比，任意一对不等就是#f
         install("=",[](const Arguments& arguments)->Datum{
-            expect_at_least(arguments,1,"=");
-            for(size_t i=1;i<arguments.size();++i){
+            expect_at_least(arguments,2,"=");
+            for(size_t i=1;i<arguments.size();i++){
                 if(compare(to_fraction(arguments[i-1],"="),to_fraction(arguments[i],"="))!=0){
                     return make_boolean(false);
                 }
@@ -299,8 +303,8 @@ namespace Evaluator{
         });
         //小于：从左到右严格单增
         install("<",[](const Arguments& arguments)->Datum{
-            expect_at_least(arguments,1,"<");
-            for(size_t i=1;i<arguments.size();++i){
+            expect_at_least(arguments,2,"<");
+            for(size_t i=1;i<arguments.size();i++){
                 if(compare(to_fraction(arguments[i-1],"<"),to_fraction(arguments[i],"<"))>=0){
                     return make_boolean(false);
                 }
@@ -309,8 +313,8 @@ namespace Evaluator{
         });
         //大于：从左到右严格单减
         install(">",[](const Arguments& arguments)->Datum{
-            expect_at_least(arguments,1,">");
-            for(size_t i=1;i<arguments.size();++i){
+            expect_at_least(arguments,2,">");
+            for(size_t i=1;i<arguments.size();i++){
                 if(compare(to_fraction(arguments[i-1],">"),to_fraction(arguments[i],">"))<=0){
                     return make_boolean(false);
                 }
@@ -319,8 +323,8 @@ namespace Evaluator{
         });
         //小于等于：从左到右单调不减
         install("<=",[](const Arguments& arguments)->Datum{
-            expect_at_least(arguments,1,"<=");
-            for(size_t i=1;i<arguments.size();++i){
+            expect_at_least(arguments,2,"<=");
+            for(size_t i=1;i<arguments.size();i++){
                 if(compare(to_fraction(arguments[i-1],"<="),to_fraction(arguments[i],"<="))>0){
                     return make_boolean(false);
                 }
@@ -329,8 +333,8 @@ namespace Evaluator{
         });
         //大于等于：从左到右单调不增
         install(">=",[](const Arguments& arguments)->Datum{
-            expect_at_least(arguments,1,">=");
-            for(size_t i=1;i<arguments.size();++i){
+            expect_at_least(arguments,2,">=");
+            for(size_t i=1;i<arguments.size();i++){
                 if(compare(to_fraction(arguments[i-1],">="),to_fraction(arguments[i],">="))<0){
                     return make_boolean(false);
                 }
@@ -360,7 +364,12 @@ namespace Evaluator{
         });
         //list：把参数按顺序拼成proper-list
         install("list",[](const Arguments& arguments)->Datum{
-            return make_list(std::vector<Datum>(arguments.begin(),arguments.end()));
+            std::vector<Datum> items;
+            items.reserve(arguments.size());
+            for(size_t i=0;i<arguments.size();++i){
+                items.push_back(arguments[i]);
+            }
+            return make_list(items);
         });
         //pair?：判断是不是Pair
         install("pair?",[](const Arguments& arguments)->Datum{
@@ -402,8 +411,8 @@ namespace Evaluator{
             return make_boolean(arguments[0].getType()==Datum_Type::D_Symbol);
         });
         //eq?
-        //若两个token类型均为integer/boolean/character，判断值是否相同并返回
-        //若两个token类型均为rational/symbol，只有二者为同一个对象时才返回true
+        //若两个token类型均为integer/boolean/symbol，判断值是否相同并返回
+        //若两个token类型均为其它，只有二者为同一个对象时才返回true
         install("eq?",[](const Arguments& arguments)->Datum{
             expect(arguments,2,"eq?");
             const Datum& a=arguments[0];

@@ -7,7 +7,7 @@
 #include<memory>
 #include<string>
 
-//尾调用以EvalResult::TailCall形式返回，由Evaluator::evaluate、Evaluator::apply的蹦床机制重新，分派循环代替递归
+//尾调用以EvalResult::TailCall形式返回，由Evaluator::evaluate、Evaluator::apply的蹦床机制，重新分派循环代替递归
 
 //defined(name)会返回判断是否定义了名称为name的宏
 //如果当前系统是Unix或Apple系统，就引入头文件<unistd.h>
