@@ -1,11 +1,11 @@
 #检查cmake版本，<4.1.2则终止项目配置
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 4.1.2)
 
 #创建名为Scheme_Pro的cmake项目，指定项目中使用的编程语言为c++
 project(Scheme_Pro LANGUAGES CXX)
 
 #将c++的语言标准设置为c++23
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 23)
 
 #要求编译器必须满足刚刚指定的c++语言标准，不能退化
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
