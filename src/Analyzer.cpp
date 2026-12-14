@@ -493,6 +493,14 @@ namespace Analyzer{
     }
     //【dsh】公共入口：每个顶层 datum 都从 top_level=true 开始分析
     AST::ASTNode analyze(const Datum_Utility::Datum& datum,Frame::CompileEnv& environment){
-        return analyze_form(datum,environment,true);
+        const auto before=environment.local_vars.size();
+        try{
+            return analyze_form(datum,environment,true);
+        }
+        catch(...){
+            //保证一条顶层表达式分析失败时，撤销此次分析产生的所有新绑定
+            environment.local_vars.resize(before);
+            throw;
+        }
     }
 }

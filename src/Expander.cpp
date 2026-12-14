@@ -465,18 +465,18 @@ namespace Expander{
                             std::vector<int> next=indices;//在原先路径基础上搭
                             next.push_back(repeat);//补充搭建incides
                             //递归调用
-                            result.push_back(instantiate(sequence.elements_[i],bindings,variables,next,renames,aliases,self,defined_macros,counter,depth+1));
+                            result.push_back(instantiate(sequence.elements_[i],bindings,variables,next,renames,aliases,self,defined_macros,counter,depth+1,rename));
                         }
                         i+=2;//跳过省略号
                     }
                     else{
                         //元素后面不是省略号，直接递归调用即可
-                        result.push_back(instantiate(sequence.elements_[i],bindings,variables,indices,renames,aliases,self,defined_macros,counter,depth+1));
+                        result.push_back(instantiate(sequence.elements_[i],bindings,variables,indices,renames,aliases,self,defined_macros,counter,depth+1,rename));
                         i++;
                     }
                 }
                 //处理最后一个元素
-                Datum tail=sequence.dotted_?instantiate(sequence.tail_,bindings,variables,indices,renames,aliases,self,defined_macros,counter,depth+1):make_nil();
+                Datum tail=sequence.dotted_?instantiate(sequence.tail_,bindings,variables,indices,renames,aliases,self,defined_macros,counter,depth+1,rename):make_nil();
                 //返回结果
                 return rebuild(result,tail);
             }

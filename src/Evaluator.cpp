@@ -297,56 +297,61 @@ namespace Evaluator{
         //相等：相邻两个逐个比，任意一对不等就是#f
         install("=",[](const Arguments& arguments)->Datum{
             expect_at_least(arguments,2,"=");
+            bool result=true;
             for(size_t i=1;i<arguments.size();i++){
                 if(compare(to_fraction(arguments[i-1],"="),to_fraction(arguments[i],"="))!=0){
-                    return make_boolean(false);
+                    result=false;
                 }
             }
-            return make_boolean(true);
+            return make_boolean(result);
         });
         //【dsh】同上：至少两个参数
         //小于：从左到右严格单增
         install("<",[](const Arguments& arguments)->Datum{
             expect_at_least(arguments,2,"<");
+            bool result=true;
             for(size_t i=1;i<arguments.size();i++){
                 if(compare(to_fraction(arguments[i-1],"<"),to_fraction(arguments[i],"<"))>=0){
-                    return make_boolean(false);
+                    result=false;
                 }
             }
-            return make_boolean(true);
+            return make_boolean(result);
         });
         //【dsh】同上：至少两个参数
         //大于：从左到右严格单减
         install(">",[](const Arguments& arguments)->Datum{
             expect_at_least(arguments,2,">");
+            bool result=true;
             for(size_t i=1;i<arguments.size();i++){
                 if(compare(to_fraction(arguments[i-1],">"),to_fraction(arguments[i],">"))<=0){
-                    return make_boolean(false);
+                    result=false;
                 }
             }
-            return make_boolean(true);
+            return make_boolean(result);
         });
         //【dsh】同上：至少两个参数
         //小于等于：从左到右单调不减
         install("<=",[](const Arguments& arguments)->Datum{
             expect_at_least(arguments,2,"<=");
+            bool result=true;
             for(size_t i=1;i<arguments.size();i++){
                 if(compare(to_fraction(arguments[i-1],"<="),to_fraction(arguments[i],"<="))>0){
-                    return make_boolean(false);
+                    result=false;
                 }
             }
-            return make_boolean(true);
+            return make_boolean(result);
         });
         //【dsh】同上：至少两个参数
         //大于等于：从左到右单调不增
         install(">=",[](const Arguments& arguments)->Datum{
             expect_at_least(arguments,2,">=");
+            bool result=true;
             for(size_t i=1;i<arguments.size();i++){
                 if(compare(to_fraction(arguments[i-1],">="),to_fraction(arguments[i],">="))<0){
-                    return make_boolean(false);
+                    result=false;
                 }
             }
-            return make_boolean(true);
+            return make_boolean(result);
         });
         //cons：第二个参数不必是列表
         install("cons",[](const Arguments& arguments)->Datum{
