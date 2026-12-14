@@ -130,10 +130,7 @@ namespace Expander{
             const size_t maximum=form.elements_.size()-position;
             //注意：scheme中"..."的意思是前面的元素可以重复若干次（包括0次）
             //因此count要从maximum+1到0要遍历一遍
-            //【dsh】count 是 size_t（无符号）：不能用 count>=0 当循环条件——匹配全部失败时 count 会回绕成极大值，
-            //【dsh】下一轮 iterations.reserve(count) 抛异常，后面的宏规则就永远轮不到；
-            //【dsh】条件必须写成 count-->0（从 maximum 递减到 0 含 0），保证能在 0 处正常退出
-            for(size_t count=maximum;count>=0;count--){
+                for(size_t count=maximum;count>=0;count--){
                 //代表已经匹配的模式变量的封装
                 Bindings base=bindings;//每次都要从bindings这个名单开始，这样弄完不会留痕影响下一轮绑定
                 std::vector<Bindings> iterations;//记录绑定表
