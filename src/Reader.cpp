@@ -135,12 +135,9 @@ namespace Lexer{
                 if(value2==0){
                     return std::nullopt;
                 }
-                //构造分数返回前先约分，约分后检查是否变成了整数
+                //【dsh】构造分数返回前先约分；按 OurScheme 1.1，分母为 1 时仍保留为最简分数
                 const int g=std::gcd(value,value2);
                 value/=g,value2/=g;
-                if(value2==1){
-                    return signiture?(int)value:(int)(-value);
-                }
                 return std::pair{signiture?(int)value:(int)(-value),(int)value2};
             }
             position++;
@@ -171,11 +168,10 @@ namespace Reader{
     }
     namespace{
         //判断asc为character的char是否为分隔符
-        //分隔符：空格、括号、单引号、反引号、逗号
-        //注意：“,@”也会返回true，由read_datum解决
+        //【dsh】按 OurScheme 1.1 的 DELIM：空白、括号、字符串引号、分号、单引号；反引号/逗号不再是分隔符
         bool is_token_delimiter(int character){
             //character为EOF也算分隔符，否则最后一个token无法读出
-            return (character==EOF)||(Lexer::CharSets::is_delimiter((char)character))||(character==(int)'\'')||(character==(int)'`')||(character==(int)',');
+            return (character==EOF)||(Lexer::CharSets::is_delimiter((char)character))||(character==(int)'\'');
         }
         //统一的报错出口
         //[[noreturn]]告诉编译器这里一定抛异常，后面的分支就不用写return
@@ -379,10 +375,7 @@ namespace Reader{
             fail("invalid token: "+token);
         }
         //读出字符串流stream中下一个完整的quote，name是它的完整名称
-        //'x → quote
-        //`x → quasiquote
-        //,x → quote中求值
-        //,@x → quote中求值并展开到外层列表
+        //【dsh】OurScheme 1.6 只要求 ' 简写：'x → (quote x)
         Datum read_quote(CharStream& stream,const char* name){
             //不能为空
             if(!skip_space_and_comments(stream)){
@@ -436,17 +429,6 @@ namespace Reader{
             }
             case '\'':{
                 return read_quote(stream,"quote");
-            }
-            case '`':{
-                return read_quote(stream,"quasiquote");
-            }
-            case ',':{
-                //区分处理",@"和","
-                if(stream.peek()=='@'){
-                    stream.get();
-                    return read_quote(stream,"unquote-splicing");
-                }
-                return read_quote(stream,"unquote");
             }
             case '"':{
                 return read_string(stream);
