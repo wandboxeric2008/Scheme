@@ -16,25 +16,22 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 #创建名为UTILITY的库
 #基础工具库，为解释器提供基础数据结构、异常、环境相关功能
 add_library(UTILITY
-    src/Exception.cpp
-    src/Frame.cpp
-    src/Datum.cpp
-)
+            src/Exception.cpp
+            src/Frame.cpp
+            src/Datum.cpp)
 
 #创建名为SCHEME_LIB的库
 #核心库，负责解释器的读取、分析、求值、语法展开
 add_library(SCHEME_LIB
-    src/Reader.cpp
-    src/Analyzer.cpp
-    src/Evaluator.cpp
-    src/Expander.cpp
-)
+            src/Reader.cpp
+            src/Analyzer.cpp
+            src/Evaluator.cpp
+            src/Expander.cpp)
 
 #创建名为SCHEME_INT的可执行目录
 #可执行程序，解释器的程序入口
 add_executable(SCHEME_INT
-    src/main.cpp
-)
+               src/main.cpp)
 
 #设置头文件搜索路径
 #格式：<库名> PUBLIC/PRIVATE/INTERFACE <路径>
@@ -52,3 +49,12 @@ target_include_directories(SCHEME_INT PRIVATE include)
 #      INTERFACE:仅库1的依赖者依赖库2
 target_link_libraries(SCHEME_LIB PUBLIC UTILITY)
 target_link_libraries(SCHEME_INT PRIVATE SCHEME_LIB)
+
+#OJ驱动
+#输入首行选模式（READER/ANALYZER/EVALUATOR/INTEGRATION），后面是Scheme datum，结果直接写标准输出
+#可执行文件名必须是code，并生成在仓库根目录，评测脚本会在根目录下找它
+add_executable(code
+               src/oj_main.cpp)
+target_include_directories(code PRIVATE include)
+target_link_libraries(code PRIVATE SCHEME_LIB)
+set_target_properties(code PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}")
