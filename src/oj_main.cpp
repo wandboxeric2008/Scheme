@@ -4,6 +4,7 @@
 #include "Reader.h"
 #include <cctype>
 #include <iostream>
+#include <optional>
 #include <string>
 
 namespace {
@@ -92,6 +93,7 @@ namespace {
             write_error();
             return;
         }
+<<<<<<< HEAD
         Expander::Expander expander;
         try{
             Datum source(NilAccessor::nil_datum());
@@ -105,6 +107,21 @@ namespace {
                         }
                         expander.register_aliases(compile_environment);
                         expression=*expanded;
+=======
+
+        std::optional<Expander::Expander> expander;
+        try {
+            if (use_expander) expander.emplace();
+            Datum source(NilAccessor::nil_datum());
+            while (read_next(input, source)) {
+                try {
+                    Datum expression = source;
+                    if (use_expander) {
+                        auto expanded = expander->expand_top_level(source);
+                        if (!expanded) continue;
+                        expander->register_aliases(compile_environment);
+                        expression = *expanded;
+>>>>>>> origin/master
                     }
                     const auto ast=Analyzer::analyze(expression,compile_environment);
                     const auto value=Evaluator::evaluate(*ast.get(),*environment,true);

@@ -63,18 +63,70 @@ R5RS 官方文本受版权保护。为避免大量转载标准原文，本文使
 边界行为：
 
 - 非法 radix 数字、数字 token 中混入非法字符会报错。
-- 有理数分母不能为零。
-- 有理数分母按无符号整数部分解析；不要假定 `1/-2` 等写法可用。
+- 有理数分母不能为零,按无符号整数部分解析；Reader 读取有理数字面量时应将分子与分母约分到最简分数（例如 `6/8` 存储并输出为 `3/4`，`-6/4` 存储并输出为 `-3/2`）；
 - 整数、有理数分子或分母在超出实现范围时不能假设可安全表示；应作为错误处理，而不是依赖整数溢出
-- 有理数的约分、运算中间值和最终值是不同的边界。即使输入分子/分母可表示，中间运算也可能超范围。
-- 布尔字面量必须在合法 delimiter 处结束。
-- `+`、`-` 作为标识符/运算符名称与带符号数字的识别，要由 Reader 的 token 规则决定；不要靠在任意表达式里添加空格来改变 token 内容。
+- 有理数的约分、运算中间值和最终值是不同的边界。即使输入分子/分母可表示，**中间运算也可能超范围**。
+- 布尔字面量必须在合法 delimiter（见下形式化规则中的 `DELIM`）处结束。
+- `+`、`-` 作为标识符/运算符名称与带符号数字的识别，要由 Reader 的 token 规则决定；在任意表达式里添加空格很可能改变 token 解析
+
+数字 token 的分类：
+
+- 基数前缀：可选 radix 前缀仅支持小写 `#b/#o/#d/#x`，不接受大写。
+- 符号位：在 radix 前缀之后（或十进制开头），最多允许一个符号位 `+` 或 `-`。
+- 无符号数字主体：主体必须**至少有一位**该进制合法数字；不能出现空主体。
+- 有理数形式要求：可写成 `分子/分母`，其中分母必须为正数字串（不带符号），且不为 `0`。
+- 数字Token判断：数字 token 后必须在 delimiter 处结束；例如 `12abc` 是非法 token。
+
+形式化Number token 规则(regex)：
+> 简单认识一下**正则表达式**吧？
+>
+>  `[` `]`中的内容表示字符集合，`-`表示范围，例如 `[0-9]` 表示任意十进制数字，`[A-Za-z]` 表示任意 ASCII 字母，中间不用隔开。
+>
+> `+`、`-`、`.` 等单字符可以直接写在字符集合中，例如 `[+\-]` 表示 `+` 或 `-`。注意在字符集合中 `-` 需要转义，写作 `\-`，否则表示范围。 
+>
+> `?`表示出现 0 次或 1 次。
+>
+> `*`表示出现 0 次或多次。
+>
+> `+`表示出现 1 次或多次。
+>
+> `|` 表示选择，例如 `a|b` 表示 `a` 或 `b`。
+
+```text
+WHITESPACE := ' ' | '\t' | '\r' | '\n'     ; 及其他 ASCII 空白字符
+DELIM      := EOF | WHITESPACE | '(' | ')' | '"' | ';' | '\''
+BOOL       := '#t' | '#f'                  ; 仅小写
+RADIX      := '#b' | '#o' | '#d' | '#x'    ; 仅小写
+SIGN       := '+' | '-'
+DEC_DIGIT  := [0-9]
+BIN_DIGIT  := [01]
+OCT_DIGIT  := [0-7]
+HEX_DIGIT  := [0-9A-Fa-f]
+
+INT10      := ['#d']? [SIGN]? DEC_DIGIT+
+INT2       := '#b' [SIGN]? BIN_DIGIT+
+INT8       := '#o' [SIGN]? OCT_DIGIT+
+INT16      := '#x' [SIGN]? HEX_DIGIT+
+
+RAT10      := ['#d']? [SIGN]? DEC_DIGIT+ '/' DEC_DIGIT+
+RAT2       := '#b' [SIGN]? BIN_DIGIT+ '/' BIN_DIGIT+
+RAT8       := '#o' [SIGN]? OCT_DIGIT+ '/' OCT_DIGIT+
+RAT16      := '#x' [SIGN]? HEX_DIGIT+ '/' HEX_DIGIT+
+
+NUMBER     := INT10 | INT2 | INT8 | INT16 | RAT10 | RAT2 | RAT8 | RAT16
+
+TOKEN合法 当且仅当：
+1) NUMBER 匹配上述任一式；
+2) '/' 若存在则仅出现一次；
+3) 分母数值不为 0；
+4) token 末尾紧跟 DELIM。
+```
 
 例如，整数 token `12abc` 不应该被静默拆成 `12` 和 `abc`；它是一个完整 token且不是字面量或合法identifier，应被拒绝。
 
 ## 1.2 符号和标识符
 
-符号既可作为表达式变量，也可作为普通数据。标识符字符集不是任意 Unicode 字符串；项目使用其 Reader 规则识别 ASCII 字母、数字和 Scheme 常见标点。`+` 和 `-` 是重要的单字符标识符；`...` 为宏重复语法保留并可作为符号读取。
+符号既可作为表达式变量，也可作为普通数据。项目使用 ASCII 字母、数字和 Scheme 常见标点。`+` 和 `-` 是重要的单字符标识符；`...` 为宏重复语法保留并可作为符号读取。
 
 ```scheme
 alpha
@@ -84,16 +136,41 @@ list?
 'alpha
 ```
 
-相似拼写要逐个按 token 判断。例如 `alpha.beta` 可作为一个符号；列表中的独立 `.` 有 dotted-list-tail 意义，不能和符号中的点混为一谈。
+相似拼写要逐个按 token 判断。例如 `alpha.beta` 可作为一个符号；
+列表中的独立 `.` 有 dotted-list-tail 意义，不能和符号中的点混为一谈。
 
 错误边界：
 
 - 空 token 不是标识符。
-- 不符合首字符/后续字符规则的 token 应拒绝。
+- 不符合首字符/后续字符规则的匹配的 token 应拒绝。
+
+标识符 token 的分类：
+
+- 首字符分类：首字符必须是 ASCII 字母或 `!$%&*/:<=>?^_~`。
+- 后续字符分类：后续字符允许首字符集合、数字 `0-9`，以及 `+ - . @`。
+- 特例分类：`+` 和 `-` 可以单独作为合法标识符，但只能是单字符，`++`、`--`、`+-` 都非法。
+- 保留特例：`...` 作为合法符号读取（供宏模式重复语法使用）。
+- 大小写分类：标识符按原样保存并比较，大小写敏感；`abc` 与 `ABC` 是不同符号。
+
+形式化Symbol token 规则：
+
+```text
+INITIAL         := [A-Za-z] | [!$%&*/:<=>?^_~]
+SPECIAL_SUBSEQ  := [+.\-@]
+SUBSEQUENT      := INITIAL | [0-9] | SPECIAL_SUBSEQ
+
+IDENTIFIER      := INITIAL SUBSEQUENT*
+PECULIAR        := '+' | '-'
+ELLIPSIS        := '...'
+
+SYMBOL_TOKEN    := IDENTIFIER | PECULIAR | ELLIPSIS
+
+TOKEN_OK(SYMBOL_TOKEN) 当且仅当 token 末尾紧跟 DELIM。
+```
 
 ## 1.3 字符与字符串
 
-字符外部形式采用 `#\` 加一个ASCALL字符，例如：
+字符外部形式采用 `#\` 加一个ASCII字符，例如：
 
 ```scheme
 #\a
@@ -154,7 +231,7 @@ dotted list 中的点必须位于列表元素边界。点前必须已有至少�
 (.alpha)           ; 不表示 dotted pair；若符号规则不允许则报错
 ```
 
-Remark: Reader 产生 Pair，不负责断言它是不是 proper list。比如 `(a . b)` 是合法 Pair datum；后续 `list?` 可将它判断为非 proper list。
+Remark: Reader 产生 Pair，不负责断言它是不是 proper list。比如 `(a . b)` 是合法 Pair datum；后续原语中的 `list?` 可将它判断为 improper list。
 
 ## 1.5 空白、注释和多 datum 输入
 
@@ -180,13 +257,9 @@ Reader 支持把缩写转换为显式列表形状：
 
 ```scheme
 'x       ; (quote x)
-
-`x       ; (quasiquote x)
-,x       ; (unquote x)
-,@x      ; (unquote-splicing x)
 ```
 
-这些形式是 Reader 的结构转换。quote (`'`) 对应的 `quote` 表达式；读取器可以认识反引号和逗号和unquote切片，用于可能的bonus部分。
+这些形式是 Reader 的结构转换。quote (`'`) 对应的 `quote` 表达式。
 
 # Subtask 2 — Analyzer：检查表达式并生成 AST
 
@@ -614,13 +687,15 @@ test-only 分支在测试为真时返回测试值。`=>` 分支把真测试值�
 
 ## 项目测试入口
 
-以下命令中的 `ctest` 适用于包含测试的参考环境。`stu` 分支不分发测试，构建后需自行验证行为。
+仓库在 [`test/`](test/README.md) 目录下提供了分阶段 Python 自动化黑盒测试套件（不依赖内部 AST 子类或特定报错文本）。构建好 `./code` 与 `./build/SCHEME_INT` 后，可通过以下命令按阶段或全量运行：
 
 ```sh
 cmake -S . -B build
 cmake --build build
-ctest --test-dir build --output-on-failure
+python3 test/run_tests.py -v
 ```
+
+各阶段对应的驱动方式与单独复现方法见 [test/README.md](test/README.md)。
 
 ## R5RS 章节索引
 
