@@ -6,6 +6,7 @@
 #include<iostream>
 #include<memory>
 #include<string>
+#include<vector>
 
 //尾调用以EvalResult::TailCall形式返回，由Evaluator::evaluate、Evaluator::apply的蹦床机制，重新分派循环代替递归
 
@@ -35,6 +36,30 @@ namespace{
         //将报错与正常输出区分开，避免它们混在一起
         //例如后续运行程序时可将stdout重定向到一个txt文件，那么报错仍在终端，实现了分开
         std::cerr<<"Error: "<<error.what()<<'\n';
+    }
+    //【dsh】顶层 begin 拆成若干顶层形式（R5RS 顶层 begin 语义），返回 true 表示已拆分
+    //【dsh】只拆 proper list 且至少有一个子式的 begin；点对 begin、空 begin 留给 Analyzer 报错
+    bool splice_begin(const Datum& datum,std::vector<Datum>& out){
+        if(!is_pair(datum)){
+            return false;
+        }
+        const Datum head=car_of(datum);
+        if(!is_symbol(head)||symbol_text(head)!="begin"){
+            return false;
+        }
+        std::vector<Datum> items;
+        if(!list_to_vector(datum,items)){
+            return false;
+        }
+        if(items.size()<2){
+            return false;
+        }
+        for(size_t i=1;i<items.size();++i){
+            if(!splice_begin(items[i],out)){
+                out.push_back(items[i]);
+            }
+        }
+        return true;
     }
 }
 //选A和C
@@ -100,12 +125,25 @@ int main(){
                 continue;
             }
             expander.register_aliases(compile_environment);
-            const AST::ASTNode ast=Analyzer::analyze(*expanded,compile_environment);
-            const Datum value=Evaluator::evaluate(*ast.get(),*environment,true);
-            //返回Void就不打印，其他值按可读表示打印一行
-            if(value.getType()!=Datum_Type::D_Void){
-                value.base->write(std::cout);
-                std::cout<<'\n';
+            //【dsh】顶层 begin 拆成多个顶层形式，逐个分析、求值、输出（R5RS 顶层 begin 语义）
+            std::vector<Datum> forms;
+            if(!splice_begin(*expanded,forms)){
+                forms.push_back(*expanded);
+            }
+            for(const Datum& form:forms){
+                try{
+                    const AST::ASTNode ast=Analyzer::analyze(form,compile_environment);
+                    const Datum value=Evaluator::evaluate(*ast.get(),*environment,true);
+                    //返回Void就不打印，其他值按可读表示打印一行
+                    if(value.getType()!=Datum_Type::D_Void){
+                        value.base->write(std::cout);
+                        std::cout<<'\n';
+                    }
+                }
+                catch(const std::exception& error){
+                    //【dsh】拆出来的每个顶层形式独立处理，出错不影响后面的
+                    report(error);
+                }
             }
         }
         catch(const std::exception& error){
