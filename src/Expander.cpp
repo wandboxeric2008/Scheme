@@ -671,7 +671,8 @@ namespace Expander{
             }
             return make_list({make_symbol("if"),test,make_list(body),rest});
         }
-        //(and test ...) → (if test1 (and test2 ...) #f)
+        //(and test1 test2 ...) → (if test1 (and test2 ...) #f)
+        //(and) → #t
         //注意：它只展开第一个test，且不会自己递归，这个问题在expand_form中解决
         Datum expand_and(Context& context,const Datum& datum){
             const Sequence form=split_sequence(datum);
@@ -691,8 +692,9 @@ namespace Expander{
             }
             return make_list({make_symbol("if"),form.elements_[1],make_list(rest),make_boolean(false)});
         }
-        //(or) 是#f，(or e) 就是e，多个参数要先求值一次再判断，
-        //所以用临时绑定接住，保证第一个参数不会被求值两次
+        //(or test1 test2 ...) → (let (test#1 test1) (if test#1 test#1 (or test2 ...)))，别名避免重复求test1
+        //(or) → #f
+        //注意：它只展开第一个test，且不会自己递归，这个问题在expand_form中解决
         Datum expand_or(Context& context,const Datum& datum){
             const Sequence form=split_sequence(datum);
             if(form.elements_.size()==1){
@@ -706,78 +708,74 @@ namespace Expander{
             for(size_t i=2;i<form.elements_.size();++i){
                 rest.push_back(form.elements_[i]);
             }
+            //又是别名避免求值两次
+            //(or test1 test2 ...) → (let (test#1 test1) (if test#1 test#1 (or test2 ...)))
             const Datum temporary=fresh_name(context,"tmp");
-            return make_list({make_symbol("let"),
-                               make_list({make_list({temporary,form.elements_[1]})}),
-                               make_list({make_symbol("if"),temporary,temporary,make_list(rest)})});
+            return make_list({make_symbol("let"),make_list({make_list({temporary,form.elements_[1]})}),make_list({make_symbol("if"),temporary,temporary,make_list(rest)})});
         }
-
-        //把一个datum展开到只剩核心语法
-        //头部是宏就先实例化再继续展开；是派生形式就先改写成核心形式再继续；
-        //都不是就原样递归处理每个子元素。
-        //"继续展开"是递归调用自己：改写出来的结果里可能还有let/cond/宏，
-        //必须一路改到头部不再是派生形式为止，所以每次改写完都从头再来。
-        //两个例外：quote 原样返回（里面的东西是数据，不是代码）；
-        //lambda/define的前两项（参数表、定义目标）不展开，否则 (define (f x) ...)
-        //会被当成调用 f。
-        //depth是防御措施：宏如果互相递归展开，这里会报错而不是爆栈
+        //把一个datum展开到只剩核心语法并返回（非顶层）
         Datum expand_form(Context& context,const Datum& datum,int depth){
             if(depth>500){
+                //避免递归过深
                 bad("expression expands too deeply");
             }
-
             if(datum.getType()!=Datum_Type::D_Pair){
+                //需要处理的一定都是pair，不是pair就不用处理
                 return datum;
             }
-
             const Datum head=car_of(datum);
             if(head.getType()==Datum_Type::D_Symbol){
+                //处理特殊symbol
                 const std::string name=symbol_text(head);
-
                 const auto macro=context.macros_.find(name);
                 if(macro!=context.macros_.end()){
+                    //宏名，改写
                     return expand_form(context,expand_macro(context,macro->second,datum),depth+1);
                 }
-
                 if(name=="quote"){
+                    //不能动，返回
                     return datum;
                 }
                 if(name=="let"){
+                    //调用改写let的函数
                     return expand_form(context,expand_let(context,datum),depth+1);
                 }
                 if(name=="letrec"){
+                    //调用改写letrec的函数
                     return expand_form(context,expand_letrec(context,datum),depth+1);
                 }
                 if(name=="cond"){
+                    //调用改写cond的函数
                     return expand_form(context,expand_cond(context,datum),depth+1);
                 }
                 if(name=="and"){
+                    //调用改写and的函数
                     return expand_form(context,expand_and(context,datum),depth+1);
                 }
                 if(name=="or"){
+                    //调用改写or的函数
                     return expand_form(context,expand_or(context,datum),depth+1);
                 }
                 if(name=="define-syntax"){
+                    //这里为不是顶层，不允许定义宏
                     bad("define-syntax is only allowed at the top level");
                 }
-
                 const Sequence form=split_sequence(datum);
-
-                //lambda的参数表和define的定义目标不能当表达式展开：
-                //(define (f x) ...) 里的 (f x) 不是一次调用
                 if(name=="lambda"||name=="define"){
+                    //lambda的binding和define的定义目标不能展开，但后面部分仍要展开
                     std::vector<Datum> result;
                     const size_t first_body=2;
-                    for(size_t i=0;i<form.elements_.size()&&i<first_body;++i){
+                    for(size_t i=0;i<form.elements_.size()&&i<first_body;i++){
                         result.push_back(form.elements_[i]);
                     }
-                    for(size_t i=first_body;i<form.elements_.size();++i){
+                    for(size_t i=first_body;i<form.elements_.size();i++){
                         result.push_back(expand_form(context,form.elements_[i],depth+1));
                     }
                     return rebuild(result,form.dotted_?form.tail_:make_nil());
                 }
+                //普通symbol也到后面一起处理
             }
-
+            //处理普通输入，递归展开
             const Sequence form=split_sequence(datum);
             std::vector<Datum> result;
             result.reserve(form.elements_.size());
@@ -787,72 +785,84 @@ namespace Expander{
             const Datum tail=form.dotted_?expand_form(context,form.tail_,depth+1):make_nil();
             return rebuild(result,tail);
         }
-
-        //解析(define-syntax name (syntax-rules (literal ...) (pattern template) ...))
-        //这里只做形状检查，真正匹配留给展开的时候
+        //解析(define-syntax name
+        //     (syntax-rules (literal ...)
+        //                   (pattern template)
+        //                    ...               ))
+        //并返回宏
+        //(这里只做形状检查，真正的匹配留给展开的时候)
         Macro parse_macro(const Datum& datum){
             const Sequence form=split_sequence(datum);
+            //检查格式：(define-syntax <宏名称> (syntax-rules ...))
             if(form.dotted_||form.elements_.size()!=3){
                 bad("define-syntax needs a name and a syntax-rules form");
             }
             if(form.elements_[1].getType()!=Datum_Type::D_Symbol){
                 bad("define-syntax: the macro name must be a symbol");
             }
+            
+            //处理<宏名称>
 
+            //返回的宏
             Macro macro;
-            macro.name_=symbol_text(form.elements_[1]);
-
-            const Sequence specification=split_sequence(form.elements_[2]);
+            macro.name_=symbol_text(form.elements_[1]);//记入返回的宏
+            const Sequence specification=split_sequence(form.elements_[2]);//记录了(syntax-rules ...)
+            //检查格式：(syntax-rules (literals) (pattern template) ...)
             if(specification.dotted_||specification.elements_.size()<3||!is_named(specification.elements_[0],"syntax-rules")){
                 bad("define-syntax: expected (syntax-rules (literals) (pattern template) ...)");
             }
-
-            const Sequence literals=split_sequence(specification.elements_[1]);
+            const Sequence literals=split_sequence(specification.elements_[1]);//记录了(literals)
+            
+            //处理literals
+            
+            //检查，要求properlist
             if(literals.dotted_){
                 bad("syntax-rules: malformed literal list");
             }
             for(const auto& literal:literals.elements_){
+                //检查格式：(symbol1 ...)
                 if(literal.getType()!=Datum_Type::D_Symbol){
                     bad("syntax-rules: literals must be identifiers");
                 }
-                macro.literals_.push_back(symbol_text(literal));
+                macro.literals_.push_back(symbol_text(literal));//记入返回的宏里
             }
+
+            //处理(pattern template) ...
 
             for(size_t i=2;i<specification.elements_.size();++i){
                 const Sequence rule=split_sequence(specification.elements_[i]);
+                //检查格式：pattern(pair) template
                 if(rule.dotted_||rule.elements_.size()!=2){
                     bad("syntax-rules: each rule must be (pattern template)");
                 }
                 if(rule.elements_[0].getType()!=Datum_Type::D_Pair){
                     bad("syntax-rules: a pattern must be a list");
                 }
+                //检查pattern格式：<宏名称> sth ...
                 if(!is_named(car_of(rule.elements_[0]),macro.name_)){
                     bad("syntax-rules: a pattern must start with the macro name");
                 }
-                macro.rules_.push_back(Rule{rule.elements_[0],rule.elements_[1]});
+                macro.rules_.push_back(Rule{rule.elements_[0],rule.elements_[1]});//记入返回的宏里
             }
-            return macro;
+            return macro;//返回宏
         }
     }
-    //展开器的持久状态：宏表、别名表、计数器和"定义区是否还没结束"的标志
-    //它们要跨多次顶层展开一直保留，所以藏在Impl里
+    //记录展开器的一些持久状态
     struct Expander::Impl{
-        std::unordered_map<std::string,Macro> macros_;
-        std::vector<std::pair<std::string,std::string>> aliases_;
-        bool definition_section_open_=true;
-        long long counter_=0;
+        std::unordered_map<std::string,Macro> macros_;//<宏名称,宏的封装>
+        std::vector<std::pair<std::string,std::string>> aliases_;//<别名,原始名>
+        bool definition_section_open_=true;//当前阶段是否允许出现定义
+        long long counter_=0;//生成别名共用的计数器
     };
-
     Expander::Expander():impl_(std::make_unique<Impl>()){}
     Expander::~Expander()=default;
     Expander::Expander(Expander&&) noexcept=default;
     Expander& Expander::operator=(Expander&&) noexcept=default;
-
-    //展开一个顶层datum
-    //define-syntax本身不产生表达式，登记完宏就返回nullopt；
-    //它只能出现在第一个普通表达式之前，之后出现就报错
+    //展开一个顶层datum并返回
+    //define-syntax本身不产生表达式，返回nullopt
     std::optional<Datum_Utility::Datum> Expander::expand_top_level(const Datum_Utility::Datum& datum){
         if(datum.getType()==Datum_Type::D_Pair&&is_named(car_of(datum),"define-syntax")){
+            //如果是宏定义，记入impl并返回nullopt
             if(!impl_->definition_section_open_){
                 bad("macro definitions must appear before the first expression");
             }
@@ -860,17 +870,16 @@ namespace Expander{
             impl_->macros_[macro.name_]=std::move(macro);
             return std::nullopt;
         }
-
+        //不是宏定义，递归调用expand_form，递归时不再允许定义
         impl_->definition_section_open_=false;
         Context context{impl_->macros_,impl_->aliases_,impl_->counter_};
         return expand_form(context,datum,0);
     }
-
-    //把展开过程中攒下的别名登记进编译期环境
-    //Analyzer遇到那些内部名字时，就能顺着别名找到定义处的全局绑定
+    //把展开过程中的所有别名记入全局环境
     void Expander::register_aliases(Frame::CompileEnv& environment) const{
         for(const auto& alias:impl_->aliases_){
             environment.add_alias(alias.first,alias.second);
         }
+        return;
     }
 }
