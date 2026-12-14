@@ -209,6 +209,8 @@ namespace Evaluator{
             frame->add(arguments[i]);
         }
         if(rest_parameter){
+            //【dsh】用下标循环而不是 begin()+n 构造区间：rest-only 且 0 实参时 begin() 是空指针，
+            //【dsh】对空指针做算术是未定义行为
             std::vector<Datum> rest;//剩余参数表
             rest.reserve(arguments.size()-parameters.size());
             for(size_t i=parameters.size();i<arguments.size();i++){
@@ -291,6 +293,7 @@ namespace Evaluator{
             }
             return from_fraction(total);
         });
+        //【dsh】五个比较过程按 R5RS 要求至少两个参数：单参数没有可比较的对象，直接报错
         //相等：相邻两个逐个比，任意一对不等就是#f
         install("=",[](const Arguments& arguments)->Datum{
             expect_at_least(arguments,2,"=");
@@ -301,6 +304,7 @@ namespace Evaluator{
             }
             return make_boolean(true);
         });
+        //【dsh】同上：至少两个参数
         //小于：从左到右严格单增
         install("<",[](const Arguments& arguments)->Datum{
             expect_at_least(arguments,2,"<");
@@ -311,6 +315,7 @@ namespace Evaluator{
             }
             return make_boolean(true);
         });
+        //【dsh】同上：至少两个参数
         //大于：从左到右严格单减
         install(">",[](const Arguments& arguments)->Datum{
             expect_at_least(arguments,2,">");
@@ -321,6 +326,7 @@ namespace Evaluator{
             }
             return make_boolean(true);
         });
+        //【dsh】同上：至少两个参数
         //小于等于：从左到右单调不减
         install("<=",[](const Arguments& arguments)->Datum{
             expect_at_least(arguments,2,"<=");
@@ -331,6 +337,7 @@ namespace Evaluator{
             }
             return make_boolean(true);
         });
+        //【dsh】同上：至少两个参数
         //大于等于：从左到右单调不增
         install(">=",[](const Arguments& arguments)->Datum{
             expect_at_least(arguments,2,">=");
@@ -364,6 +371,8 @@ namespace Evaluator{
         });
         //list：把参数按顺序拼成proper-list
         install("list",[](const Arguments& arguments)->Datum{
+            //【dsh】同样用下标循环：(list) 在尾调用位置时实参是空 vector，begin()/end() 都是空指针，
+            //【dsh】从空指针构造区间是未定义行为
             std::vector<Datum> items;
             items.reserve(arguments.size());
             for(size_t i=0;i<arguments.size();++i){

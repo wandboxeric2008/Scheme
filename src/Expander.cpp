@@ -130,6 +130,9 @@ namespace Expander{
             const size_t maximum=form.elements_.size()-position;
             //注意：scheme中"..."的意思是前面的元素可以重复若干次（包括0次）
             //因此count要从maximum+1到0要遍历一遍
+            //【dsh】count 是 size_t（无符号）：不能用 count>=0 当循环条件——匹配全部失败时 count 会回绕成极大值，
+            //【dsh】下一轮 iterations.reserve(count) 抛异常，后面的宏规则就永远轮不到；
+            //【dsh】条件必须写成 count-->0（从 maximum 递减到 0 含 0），保证能在 0 处正常退出
             for(size_t count=maximum;count>=0;count--){
                 //代表已经匹配的模式变量的封装
                 Bindings base=bindings;//每次都要从bindings这个名单开始，这样弄完不会留痕影响下一轮绑定
@@ -371,6 +374,7 @@ namespace Expander{
         //defined_macros是当前已经定义的宏表
         //counter是生成唯一内部名字时使用的计数器
         //depth是当前的递归深度，防止递归过深
+        //【dsh】rename=false 表示当前处于 (quote data) 数据内部：普通标识符不改名，模式变量照常替换
         Datum instantiate(const Datum& templ,const Bindings& bindings,const std::set<std::string>& variables,const std::vector<int>& indices,std::map<std::string,std::string>& renames,std::vector<std::pair<std::string,std::string>>& aliases,const std::string& self,const std::unordered_map<std::string,Macro>& defined_macros,long long& counter,int depth,bool rename=true){
         //模板里不是模式变量的标识符会被变成唯一改写名
         //renames保证同一次展开里同一个名字只改一次，所以模板里前后引用能对上
@@ -413,6 +417,7 @@ namespace Expander{
                 if(name==self||defined_macros.count(name)){
                     return templ;
                 }
+                //【dsh】quote 数据里的普通标识符原样保留：改名会改变数据本身（'hello 会变成 hello#1）
                 if(!rename){
                     return templ;
                 }
@@ -436,6 +441,8 @@ namespace Expander{
             //类型为pair
             if(templ.getType()==Datum_Type::D_Pair){
                 const Sequence sequence=split_sequence(templ);
+                //【dsh】(quote data) 特判：data 是数据不是代码，递归时把 rename 关掉；
+                //【dsh】模式变量的替换发生在 symbol 分支更早的位置，不受 rename 影响
                 if(sequence.elements_.size()==2&&is_named(sequence.elements_[0],"quote")){
                     return make_list({make_symbol("quote"),instantiate(sequence.elements_[1],bindings,variables,indices,renames,aliases,self,defined_macros,counter,depth+1,false)});
                 }
@@ -507,6 +514,7 @@ namespace Expander{
             //(let binding body)：pair → vector
 
             const Sequence form=split_sequence(datum);//输入（vector形式）
+            //【dsh】外层必须是 proper list：(let ((x 1)) x . foo) 这类点对会把尾部静默丢掉，必须先拒绝
             if(form.dotted_){
                 bad("let: expected a proper list");
             }
@@ -558,6 +566,7 @@ namespace Expander{
         //占位初值是#f，因此即使未初始化的变量也不会报错
             const Sequence form=split_sequence(datum);//输入(vector形式)
             //检查参数个数
+            //【dsh】外层必须是 proper list：(letrec () 42 . foo) 这类点对会把尾部静默丢掉，必须先拒绝
             if(form.dotted_){
                 bad("letrec: expected a proper list");
             }
@@ -611,6 +620,7 @@ namespace Expander{
         //(cond clause ...)全部展开并返回
         Datum expand_cond(Context& context,const Datum& datum){
             const Sequence form=split_sequence(datum);
+            //【dsh】外层必须是 proper list：(cond . foo) 会被静默当成空 cond，必须先拒绝
             if(form.dotted_){
                 bad("cond: expected a proper list");
             }
@@ -691,6 +701,7 @@ namespace Expander{
         //注意：它只展开第一个test，且不会自己递归，这个问题在expand_form中解决
         Datum expand_and(Context& context,const Datum& datum){
             const Sequence form=split_sequence(datum);
+            //【dsh】外层必须是 proper list：(and #t . #f) 会把 . #f 静默丢掉，必须先拒绝
             if(form.dotted_){
                 bad("and: expected a proper list");
             }
@@ -715,6 +726,7 @@ namespace Expander{
         //注意：它只展开第一个test，且不会自己递归，这个问题在expand_form中解决
         Datum expand_or(Context& context,const Datum& datum){
             const Sequence form=split_sequence(datum);
+            //【dsh】外层必须是 proper list：(or #f . 1) 会把 . 1 静默丢掉，必须先拒绝
             if(form.dotted_){
                 bad("or: expected a proper list");
             }

@@ -207,6 +207,8 @@ namespace{
     };
 }
 namespace Analyzer{
+    //【dsh】analyze_form 的前向声明：它定义在本文件靠后的位置，
+    //【dsh】但 analyze_define / analyze_lambda 要递归调用它
     static AST::ASTNode analyze_form(const Datum_Utility::Datum&,Frame::CompileEnv&,bool);
     namespace{
         //在全局查名字，判断name是否被重定义（相当于判断name是否已存在）
@@ -223,6 +225,9 @@ namespace Analyzer{
         //检查顺序：确认在顶层、确认不缺少参数、查重定义
         //均通过，才分配槽位
         //注意：查重定义必须在分配槽位之前。如果先分配槽位，那么查重定义时一定为报错
+            //【dsh】top_level 判断的是“语法上的顶层位置”，而不是环境是否全局：
+            //【dsh】只有程序最外层和顶层 begin 的子式才为 true，if 分支、实参、函数体等一律 false。
+            //【dsh】否则分析期占槽位、运行期可能不执行，编译环境与运行环境会错位
             if(!top_level){
                 bad("define is only allowed at the top level");
             }
@@ -269,6 +274,7 @@ namespace Analyzer{
             //先分配槽位，然后初始化分析，分析成功就存为节点；分析失败就撤销槽位
             const std::pair<int,int> slot=environment.add(name);
             try{
+                //【dsh】初始化式不是顶层位置：里面的 define 必须被拒绝
                 AST::ASTNode value=analyze_form(value_datum,environment,false);
                 return AST::ASTNode(new DefineNode(name,slot.second,std::move(value)));
             }
@@ -347,6 +353,7 @@ namespace Analyzer{
             //提前开好位置
             body.reserve(items.size()-2);
             for(size_t i=2;i<items.size();++i){
+                //【dsh】函数体不是顶层位置：即使不传 false，子环境的 is_global 也会拦下 define，这里传 false 让报错更早
                 body.push_back(analyze_form(items[i],child,false));
             }
             return AST::ASTNode(new LambdaNode(std::move(parameters),std::move(rest),std::move(body)));
@@ -382,6 +389,8 @@ namespace Analyzer{
         }
     }
     //将datum变成AST返回
+    //【dsh】top_level 只在程序最外层（公共入口 analyze）和顶层 begin 的子式里为 true，
+    //【dsh】其余位置（if、set! 的值、应用的过程与实参）一律传 false
     AST::ASTNode analyze_form(const Datum_Utility::Datum& datum,Frame::CompileEnv& environment,bool top_level){
         //非pair类型，直接调用analyze_atom
         if(datum.getType()!=Datum_Type::D_Pair){
@@ -410,6 +419,7 @@ namespace Analyzer{
                 if(items.size()!=3&&items.size()!=4){
                     bad("if takes a test, a consequent and an optional alternative");
                 }
+                //【dsh】if 的三个位置都不是顶层：test/consequent/alternative 里的 define 必须被拒绝
                 AST::ASTNode test=analyze_form(items[1],environment,false);
                 AST::ASTNode consequent=analyze_form(items[2],environment,false);
                 std::optional<AST::ASTNode> alternative;
@@ -428,12 +438,14 @@ namespace Analyzer{
                 std::vector<AST::ASTNode> body;
                 body.reserve(items.size()-1);
                 for(size_t i=1;i<items.size();++i){
+                    //【dsh】顶层 begin 允许内部 define（R5RS 语义），所以把 top_level 原样传下去
                     body.push_back(analyze_form(items[i],environment,top_level));
                 }
                 return AST::ASTNode(new BeginNode(std::move(body)));
             }
             if(keyword=="define"){
                 //调用现成的函数处理
+                //【dsh】define 是否合法由 analyze_define 根据 top_level 判断
                 return analyze_define(require_list(datum,"define"),environment,top_level);
             }
             if(keyword=="set!"){
@@ -451,6 +463,7 @@ namespace Analyzer{
                 if(address.first<0){
                     bad("set!: unbound variable "+name);
                 }
+                //【dsh】set! 的赋值表达式不是顶层位置
                 return AST::ASTNode(new SetNode(name,address.first,address.second,analyze_form(items[2],environment,false)));
             }
             if(keyword=="lambda"){
@@ -461,6 +474,7 @@ namespace Analyzer{
         //剩下pair都当作过程调用来处理，头可以是任意表达式
         //格式：<函数> <参数>
         const std::vector<Datum> items=require_list(datum,"application");//将datum(pair) → vector<datum>
+        //【dsh】过程位置与实参都不是顶层位置：(f (define x 1)) 必须被拒绝
         AST::ASTNode procedure=analyze_form(items[0],environment,false);//<函数>
         std::vector<AST::ASTNode> arguments;//<参数>
         arguments.reserve(items.size()-1);
@@ -470,6 +484,7 @@ namespace Analyzer{
         //返回过程调用节点
         return AST::ASTNode(new ApplyNode(std::move(procedure),std::move(arguments)));
     }
+    //【dsh】公共入口：每个顶层 datum 都从 top_level=true 开始分析
     AST::ASTNode analyze(const Datum_Utility::Datum& datum,Frame::CompileEnv& environment){
         return analyze_form(datum,environment,true);
     }
